@@ -483,7 +483,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: 매핑 표와 호스팅 폴더 점검
         run: python3 tools/emokit_check.py --mapping "@@MAPPING@@" --hosting "@@HOSTING@@" --strict
 """

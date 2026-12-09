@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "emokit"
-version = "0.1.0"
+version = "0.2.0"
 description = "챗봇 표정 이미지 정리기: 표정 판별, 이름과 번호 부여, 호스팅 사본과 프롬프트 문구 생성"
 readme = "README.md"
 requires-python = ">=3.10"
