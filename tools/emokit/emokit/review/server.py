@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlparse
 
 from PIL import Image
 
-from ..classify import all_labels, needs_review, relabel
+from ..classify import PromptContext, all_labels, needs_review, relabel
 from ..config import Config
 from ..naming import normalize_label, sanitize_component
 from ..scan import source_path
@@ -50,7 +50,7 @@ class ReviewApp:
         self.finished = threading.Event()
 
     # ── 조회 ──
-    def item_json(self, item: Item) -> dict[str, Any]:
+    def item_json(self, item: Item, ctx: PromptContext | None = None) -> dict[str, Any]:
         name = Path(item.sources[0]).name if item.sources else (Path(item.library_rel).name if item.library_rel else item.id)
         tags = sorted(item.tags.items(), key=lambda kv: -kv[1])[:16]
         return {
@@ -64,20 +64,24 @@ class ReviewApp:
             "width": item.width, "height": item.height,
             "animated": item.animated, "ext": item.ext, "tagged": item.tagged,
             "axes_manual": item.axes_manual, "has_face": bool(item.face),
+            "prompt": [[t, round(w, 2)] for t, w in ctx.distinct(item)] if ctx and item.prompt_tags else [],
+            "meta": item.meta,
         }
 
     def snapshot(self) -> dict[str, Any]:
         with self.lock:
             items = sorted(self.state.live(), key=lambda i: (i.character, i.set_name, i.sources[0] if i.sources else i.library_rel or "", i.id))
+            ctx = PromptContext(self.state)
             return {
                 "project": self.cfg.name,
                 "labels": all_labels(self.cfg, self.state),
-                "items": [self.item_json(i) for i in items],
+                "items": [self.item_json(i, ctx) for i in items],
             }
 
     def _changed(self, items: list[Item]) -> dict[str, Any]:
         self.state.save()
-        return {"items": [self.item_json(i) for i in items], "labels": all_labels(self.cfg, self.state)}
+        ctx = PromptContext(self.state) if any(i.prompt_tags for i in items) else None
+        return {"items": [self.item_json(i, ctx) for i in items], "labels": all_labels(self.cfg, self.state)}
 
     def _pick(self, body: dict[str, Any]) -> list[Item]:
         ids = body.get("ids")

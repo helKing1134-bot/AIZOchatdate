@@ -13,13 +13,17 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from .classify import all_labels, needs_review
+from .classify import PromptContext, all_labels, needs_review, tokens_of
 from .config import Config
 from .scan import source_path
 from .state import STATUS_CONFIRMED, STATUS_EXCLUDED, Item, State
 from .tagger import face_crop_box, open_first_frame
 
 RATING_ORDER = ["general", "sensitive", "questionable", "explicit"]
+# 프롬프트에 이런 말이 있으면, 모델이 수위를 읽지 못했더라도 모아 보기 그림과 표에서 가린다
+EXPLICIT_WORDS = frozenset(
+    "nsfw sex nude naked nudity topless bottomless nipple pussy penis cum vaginal anal fellatio paizuri handjob genital guro".split()
+)
 TILE = 168
 CAPTION = 36
 GAP = 8
@@ -69,6 +73,7 @@ class PreviewRow:
     state: str          # confirmed | auto | review
     hidden: bool        # 수위 때문에 그림에서 가렸는가
     rating: str
+    words: str = ""     # 프롬프트에서 그 그림만의 말 (가린 그림은 비움)
 
 
 def _state_of(cfg: Config, item: Item) -> str:
@@ -78,9 +83,13 @@ def _state_of(cfg: Config, item: Item) -> str:
 
 
 def is_hidden(cfg: Config, item: Item) -> bool:
-    if item.rating not in RATING_ORDER:
-        return False
-    return RATING_ORDER.index(item.rating) > RATING_ORDER.index(cfg.sheet_max_rating)
+    """수위 상한을 넘는 그림인가. 모델이 읽은 수위와 프롬프트의 말을 함께 본다."""
+    limit = RATING_ORDER.index(cfg.sheet_max_rating)
+    if item.rating in RATING_ORDER and RATING_ORDER.index(item.rating) > limit:
+        return True
+    if limit < RATING_ORDER.index("explicit") and item.prompt_tags:
+        return any(tokens_of(tag) & EXPLICIT_WORDS for tag in item.prompt_tags)
+    return False
 
 
 def preview_rows(cfg: Config, state: State, only: str = "all") -> list[tuple[PreviewRow, Item]]:
@@ -100,13 +109,16 @@ def preview_rows(cfg: Config, state: State, only: str = "all") -> list[tuple[Pre
         order.get(p[0].effective_label, 10 ** 6), p[0].character, p[0].set_name,
         -(1.0 if p[1] == "confirmed" else p[0].auto_score), p[0].id,
     ))
+    ctx = PromptContext(state) if cfg.use_prompt and any(i.prompt_tags for i, _ in picked) else None
     rows = []
     for n, (item, st) in enumerate(picked, start=1):
         name = Path(item.sources[0]).name if item.sources else Path(item.library_rel or item.id).name
+        hidden = is_hidden(cfg, item)
+        words = "" if hidden or ctx is None else ", ".join(t.replace("_", " ") for t, _ in ctx.distinct(item, top=5))
         rows.append((PreviewRow(
             n=n, file=name, character=item.character, set_name=item.set_name,
             label=item.effective_label or "", score=1.0 if st == "confirmed" else item.auto_score,
-            state=st, hidden=is_hidden(cfg, item), rating=item.rating,
+            state=st, hidden=hidden, rating=item.rating, words=words,
         ), item))
     return rows
 
@@ -216,12 +228,14 @@ def preview_markdown(cfg: Config, rows: list[tuple[PreviewRow, Item]], sheets: l
     if hidden:
         out.append(f"수위 설정(`sheet.max_rating = \"{cfg.sheet_max_rating}\"`) 때문에 그림에서 가린 이미지: {hidden}장")
     multi_char = len({row.character for row, _ in rows}) > 1
-    head = "| # | 파일 | " + ("캐릭터 | " if multi_char else "") + "세트 | 표정 | 점수 | 상태 |"
-    out += ["", head, "|---:|---|" + ("---|" if multi_char else "") + "---|---|---:|---|"]
+    with_words = any(row.words for row, _ in rows)
+    head = "| # | 파일 | " + ("캐릭터 | " if multi_char else "") + "세트 | 표정 | 점수 | 상태 |" + (" 프롬프트에서 이 그림만의 말 |" if with_words else "")
+    out += ["", head, "|---:|---|" + ("---|" if multi_char else "") + "---|---|---:|---|" + ("---|" if with_words else "")]
     for row, _ in rows:
         score = "" if row.state == "confirmed" else f"{row.score:.2f}"
         out.append(
             f"| {row.n} | {row.file} | " + (f"{row.character} | " if multi_char else "")
             + f"{row.set_name} | {row.label} | {score} | {names[row.state]} |"
+            + (f" {row.words.replace('|', '/')} |" if with_words else "")
         )
     return "\n".join(out) + "\n"

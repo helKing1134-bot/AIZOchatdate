@@ -357,9 +357,23 @@ function renderDetail() {
     d.append(el("h2", null, "추천 후보 (누르면 그 표정으로 확정)"));
     for (const [label, score] of it.alts) { const b = meterRow("alt", label, score); b.type = "button"; b.addEventListener("click", () => applyLabel(label)); d.append(b); }
   }
+  if (it.prompt && it.prompt.length) {
+    d.append(el("h2", null, "프롬프트에서 이 그림만의 말"));
+    for (const [tag, w] of it.prompt) d.append(meterRow("tag", tag, w));
+  }
   if (it.tags && it.tags.length) {
     d.append(el("h2", null, "모델이 본 특징"));
     for (const [tag, p] of it.tags) d.append(meterRow("tag", tag, p));
+  }
+  if (it.meta && it.meta.model) {
+    d.append(el("h2", null, "생성 정보"));
+    d.append(el("p", "meta", it.meta.model));
+    const bits = [];
+    if (it.meta.seed != null) bits.push("시드 " + it.meta.seed);
+    if (it.meta.steps != null) bits.push("스텝 " + it.meta.steps);
+    if (it.meta.scale != null) bits.push("스케일 " + it.meta.scale);
+    if (it.meta.sampler) bits.push(it.meta.sampler);
+    if (bits.length) d.append(el("p", "meta num", bits.join(", ")));
   }
   d.append(el("h2", null, "캐릭터와 세트 바꾸기"));
   const box = el("div", "axes");

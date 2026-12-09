@@ -13,6 +13,7 @@ from PIL import Image
 from .classify import needs_review
 from .codes import CodeError, CodeLock, slot_key
 from .config import Config
+from .naimeta import scrub_stealth
 from .naming import normalize_label, sanitize_component, variant_filename
 from .scan import source_path
 from .state import (
@@ -232,9 +233,14 @@ def make_plan(cfg: Config, state: State, lock: CodeLock, include_auto: bool = Fa
     return plan
 
 
-def convert_image(src: Path, dst: Path, ext: str, max_side: int, quality: int) -> None:
-    """첫 프레임을 지정한 형식으로 다시 저장한다. (텍스트 메타데이터는 따라가지 않는다)"""
+def convert_image(src: Path, dst: Path, ext: str, max_side: int, quality: int, scrub: bool = False) -> None:
+    """첫 프레임을 지정한 형식으로 다시 저장한다. PNG 텍스트 칸의 생성 정보는 따라가지 않는다.
+
+    scrub 이면 알파 채널에 숨어 있는 생성 정보(NovelAI)도 지운다.
+    """
     im = open_first_frame(src)
+    if scrub:
+        im = scrub_stealth(im)
     if max_side and max(im.size) > max_side:
         im.thumbnail((max_side, max_side), Image.LANCZOS)
     has_alpha = im.getextrema()[3][0] < 255
@@ -329,7 +335,7 @@ def apply_plan(cfg: Config, state: State, plan: Plan, log: Log = print) -> dict[
         tmp = dst.with_name(dst.name + TMP_SUFFIX)
         try:
             if e.convert:
-                convert_image(src, tmp, e.out_ext, cfg.max_side, cfg.quality)
+                convert_image(src, tmp, e.out_ext, cfg.max_side, cfg.quality, scrub=cfg.strip_metadata)
             else:
                 shutil.copyfile(src, tmp)
             os.replace(tmp, dst)

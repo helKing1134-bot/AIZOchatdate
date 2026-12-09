@@ -60,6 +60,9 @@ class Item:
     tagger: str = ""
     face: list[float] | None = None                    # 얼굴 상자 [x0, y0, x1, y1], 못 찾았으면 None
     rating: str = ""                                   # 모델이 본 수위: general | sensitive | questionable | explicit
+    prompt_tags: dict[str, float] = field(default_factory=dict)  # 생성 프롬프트의 태그 → 강조 배수 (NovelAI)
+    meta: dict[str, Any] = field(default_factory=dict)  # 생성 정보 요약: 모델, 시드, 스텝 …
+    meta_checked: bool = False                         # 생성 정보를 이미 읽어 보았는가
     auto_label: str | None = None
     auto_score: float = 0.0
     auto_margin: float = 0.0

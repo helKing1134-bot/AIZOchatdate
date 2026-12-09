@@ -91,3 +91,53 @@ def proj(tmp_path: Path) -> Project:
     p = Project(root)
     p.set_config('backend = "wd"', 'backend = "sidecar"')
     return p
+
+
+# ── NovelAI 식 생성 정보가 든 시험용 이미지 ──
+def nai_fields(prompt: str, char_prompts: list[str] | None = None, seed: int = 1234) -> dict[str, str]:
+    comment = {
+        "prompt": prompt, "steps": 28, "scale": 5.0, "seed": seed, "sampler": "k_euler_ancestral",
+        "width": 64, "height": 64, "uc": "lowres, bad quality",
+        "v4_prompt": {"caption": {
+            "base_caption": prompt,
+            "char_captions": [{"char_caption": c, "centers": [{"x": 0.5, "y": 0.5}]} for c in (char_prompts or [])],
+        }},
+    }
+    return {
+        "Title": "AI generated image", "Software": "NovelAI", "Source": "NovelAI Diffusion V4.5 TEST",
+        "Description": prompt, "Comment": json.dumps(comment),
+    }
+
+
+def embed_stealth(im: Image.Image, fields: dict[str, str]) -> Image.Image:
+    """NovelAI 처럼 알파 채널의 맨 아래 비트에 생성 정보를 숨긴다 (열 단위, gzip)."""
+    import gzip
+    import numpy as np
+    payload = gzip.compress(json.dumps(fields).encode("utf-8"))
+    data = b"stealth_pngcomp" + (len(payload) * 8).to_bytes(4, "big") + payload
+    bits = np.unpackbits(np.frombuffer(data, dtype=np.uint8))
+    arr = np.array(im.convert("RGBA"))
+    alpha = arr[:, :, 3].T.reshape(-1).copy()
+    assert len(bits) <= alpha.size, "그림이 너무 작아 정보를 다 숨길 수 없음"
+    alpha[:len(bits)] = (alpha[:len(bits)] & 0xFE) | bits
+    arr[:, :, 3] = alpha.reshape(arr.shape[1], arr.shape[0]).T
+    return Image.fromarray(arr, "RGBA")
+
+
+def make_nai_image(path: Path, prompt: str, char_prompts: list[str] | None = None, tags: dict | None = None,
+                   text: bool = True, stealth: bool = False, size=(96, 96), seed: int = 1234) -> Path:
+    from PIL.PngImagePlugin import PngInfo
+    path.parent.mkdir(parents=True, exist_ok=True)
+    n = next(_colors)
+    im = Image.new("RGBA", size, ((n * 37) % 256, (n * 91) % 256, (n * 53) % 256, 255))
+    fields = nai_fields(prompt, char_prompts, seed)
+    if stealth:
+        im = embed_stealth(im, fields)
+    info = PngInfo()
+    if text:
+        for key, value in fields.items():
+            info.add_text(key, value)
+    im.save(path, "PNG", pnginfo=info)
+    if tags is not None:
+        Path(str(path) + ".tags.json").write_text(json.dumps(tags), encoding="utf-8")
+    return path

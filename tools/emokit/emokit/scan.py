@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 from PIL import Image
 
 from .config import Config
+from .naimeta import prompt_tags, read_metadata
 from .naming import normalize_ext, sanitize_component
 from .state import Item, State, atomic_write_json, read_json
 
@@ -31,6 +32,7 @@ class ScanReport:
     vanished: list[str] = field(default_factory=list)
     reappeared: list[str] = field(default_factory=list)
     excluded: list[str] = field(default_factory=list)
+    with_meta: int = 0          # 이번에 생성 정보를 읽어 낸 이미지 수
 
 
 def sha256_file(path: Path) -> str:
@@ -188,6 +190,20 @@ def scan(cfg: Config, state: State) -> ScanReport:
         if not has_library and not item.missing:
             item.missing = True
             report.vanished.append(item.id)
+
+    # 생성 정보(NovelAI 프롬프트 등)는 이미지마다 한 번만 읽는다
+    for item in state.items.values():
+        if item.meta_checked or item.missing:
+            continue
+        path = source_path(cfg, item)
+        if path is None:
+            continue
+        meta = read_metadata(path)
+        item.meta_checked = True
+        if meta is not None:
+            item.prompt_tags = {t: round(w, 3) for t, w in prompt_tags(meta).items()}
+            item.meta = meta.summary()
+            report.with_meta += 1
 
     atomic_write_json(cache_path, new_cache)
     return report

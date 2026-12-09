@@ -13,11 +13,12 @@ from pathlib import Path
 from . import __version__
 from .build import apply_plan, make_plan
 from .check import check as run_check
-from .classify import all_labels, needs_review, relabel, unknown_rule_tags
+from .classify import PromptContext, all_labels, needs_review, relabel, unknown_rule_tags
 from .codes import CodeError, CodeLock
 from .config import CONFIG_NAME, Config, ConfigError, default_config_text, find_root, load_config
-from .evaluate import eval_markdown, evaluate
+from .evaluate import adopt_names, eval_markdown, evaluate
 from .hosting import detect_git, resolve_base_url, verify_urls
+from .naimeta import read_metadata
 from .naming import normalize_label
 from .scan import scan
 from .sheet import make_sheets, preview_markdown, preview_rows
@@ -106,6 +107,8 @@ def do_scan(cfg: Config, state: State) -> None:
         say(f"  원본이 사라진 이미지 {len(report.vanished)}개는 목록에서 숨겼습니다.")
     if report.excluded:
         say(f"  제외 패턴(paths.exclude)에 맞는 이미지 {len(report.excluded)}개는 건너뛰었습니다.")
+    if report.with_meta:
+        say(f"  생성 정보(프롬프트)를 읽은 이미지 {report.with_meta}개")
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
@@ -142,6 +145,8 @@ def do_relabel(cfg: Config, state: State) -> None:
     if stats["examples"] >= cfg.knn_min_examples:
         line += f" (확정한 {stats['examples']}장을 본보기로 사용)"
     say(line)
+    if stats["prompt_examples"]:
+        say(f"  프롬프트가 있는 확정 이미지 {stats['prompt_examples']}장과 프롬프트를 비교했습니다.")
     if stats["untagged"]:
         say(f"  아직 태그가 없는 이미지 {stats['untagged']}장")
 
@@ -266,6 +271,14 @@ def cmd_sheet(args: argparse.Namespace) -> int:
     return 0
 
 
+def do_adopt(cfg: Config, state: State, any_name: bool) -> int:
+    adopted = adopt_names(cfg, state, any_name=any_name)
+    state.save()
+    by_label = Counter(i.label for i in adopted)
+    say(f"이름으로 확정: {len(adopted)}장" + (" (" + ", ".join(f"{l} {n}" for l, n in by_label.most_common()) + ")" if adopted else ""))
+    return len(adopted)
+
+
 def cmd_preview(args: argparse.Namespace) -> int:
     cfg, state = _open(args)
     do_scan(cfg, state)
@@ -273,7 +286,90 @@ def cmd_preview(args: argparse.Namespace) -> int:
         say(f"이미지가 없습니다. {cfg.inbox}/ 에 이미지를 넣고 다시 실행하세요.")
         return 0
     do_tag(cfg, state)
+    if args.adopt_names and do_adopt(cfg, state, any_name=True):
+        do_relabel(cfg, state)
     do_preview(cfg, state, _preview_dir(cfg, args), args.only)
+    return 0
+
+
+def cmd_adopt_names(args: argparse.Namespace) -> int:
+    cfg, state = _open(args)
+    if do_adopt(cfg, state, any_name=args.all):
+        do_relabel(cfg, state)
+    return 0
+
+
+# ── meta: 생성 정보 보기 ──────────────────────────────────────────
+def _print_meta(path: Path, full: bool) -> bool:
+    meta = read_metadata(path)
+    say(f"{path}")
+    if meta is None:
+        say("  생성 정보가 없습니다.")
+        return False
+    where = {"text": "PNG 텍스트 칸", "alpha": "알파 채널의 숨은 사본"}.get(meta.found_in, meta.found_in)
+    say(f"  찾은 곳: {where}")
+    say(f"  만든 도구: {meta.software or '(없음)'} / {meta.model or '(없음)'}")
+    bits = [f"시드 {meta.seed}" if meta.seed is not None else "", f"스텝 {meta.steps}" if meta.steps is not None else "",
+            f"스케일 {meta.scale}" if meta.scale is not None else "", meta.sampler,
+            f"{meta.width}x{meta.height}" if meta.width and meta.height else ""]
+    say("  " + ", ".join(b for b in bits if b))
+    cut = (lambda t: t) if full else (lambda t: t if len(t) <= 300 else t[:300] + " …")
+    say(f"  프롬프트: {cut(meta.prompt)}")
+    for n, ch in enumerate(meta.char_prompts, start=1):
+        say(f"  캐릭터 {n}: {cut(ch)}")
+    if meta.negative:
+        say(f"  빼는 말: {cut(meta.negative)}")
+    return True
+
+
+def _leftover_meta(folder: Path) -> list[tuple[Path, str]]:
+    """폴더의 이미지 가운데 생성 정보가 남아 있는 것."""
+    found = []
+    for path in sorted(folder.iterdir()) if folder.is_dir() else []:
+        if path.is_file() and path.suffix.lower() in (".png", ".webp", ".jpg", ".jpeg"):
+            meta = read_metadata(path)
+            if meta is not None:
+                found.append((path, meta.found_in))
+    return found
+
+
+def cmd_meta(args: argparse.Namespace) -> int:
+    if args.files:
+        for name in args.files:
+            _print_meta(Path(name), args.full)
+        return 0
+    cfg, state = _open(args)
+    if args.hosting:
+        left = _leftover_meta(cfg.hosting_path)
+        for path, where in left:
+            say(f"  생성 정보가 남아 있음 ({'텍스트 칸' if where == 'text' else '알파 채널'}): {path.name}")
+        if left:
+            say(f"호스팅 폴더의 이미지 {len(left)}장에 생성 정보(프롬프트)가 남아 있습니다.")
+            say("지우려면 emokit.toml 의 [export] strip_metadata = true 로 바꾸고 `emokit build` 를 다시 실행하세요.")
+            return 1
+        say("호스팅 폴더의 이미지에는 생성 정보가 남아 있지 않습니다.")
+        return 0
+    live = state.live()
+    have = [i for i in live if i.prompt_tags]
+    say(f"이미지 {len(live)}장 중 생성 정보가 있는 것: {len(have)}장")
+    for (model, where), n in Counter((i.meta.get("model", ""), i.meta.get("found_in", "")) for i in have).most_common():
+        say(f"  {n}장: {model or '(모델 표시 없음)'} ({'텍스트 칸' if where == 'text' else '알파 채널'})")
+    if not have:
+        return 0
+    ctx = PromptContext(state)
+    out = cfg.out_dir / "metadata.csv"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("w", encoding="utf-8-sig", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["file", "character", "set", "label", "model", "seed", "steps", "scale", "sampler", "distinct_prompt_tags"])
+        for item in sorted(have, key=lambda i: (i.character, i.set_name, i.sources[:1], i.id)):
+            name = item.sources[0] if item.sources else (item.library_rel or item.id)
+            writer.writerow([
+                name, item.character, item.set_name, item.effective_label or "", item.meta.get("model", ""),
+                item.meta.get("seed", ""), item.meta.get("steps", ""), item.meta.get("scale", ""), item.meta.get("sampler", ""),
+                ", ".join(t for t, _ in ctx.distinct(item)),
+            ])
+    say(f"그림마다의 생성 정보와 '그 그림만의 프롬프트 태그'를 표로 썼습니다: {out.relative_to(cfg.root).as_posix()}")
     return 0
 
 
@@ -562,7 +658,18 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("preview", help="화면 없이 확인: 스캔·판별 뒤 모아 보기 그림과 표를 만든다 (정리는 하지 않음)")
     p.add_argument("--out", help="결과 폴더 (기본: out/preview)")
     p.add_argument("--only", choices=["all", "pending", "review"], default="all", help="그림에 넣을 범위")
+    p.add_argument("--adopt-names", action="store_true", help="이름이 붙은 파일을 그 이름으로 확정한 뒤 나머지를 추천")
     p.set_defaults(func=cmd_preview)
+
+    p = sub.add_parser("adopt-names", help="파일 이름이 표정 이름인 이미지를 그 표정으로 확정한다")
+    p.add_argument("--all", action="store_true", help="표정 목록에 없는 이름도 새 표정으로 받아들인다")
+    p.set_defaults(func=cmd_adopt_names)
+
+    p = sub.add_parser("meta", help="이미지에 들어 있는 생성 정보(NovelAI 프롬프트 등)를 본다")
+    p.add_argument("files", nargs="*", help="볼 이미지 파일. 비우면 프로젝트 전체를 요약한다")
+    p.add_argument("--full", action="store_true", help="프롬프트를 줄이지 않고 모두 보여 준다")
+    p.add_argument("--hosting", action="store_true", help="호스팅 폴더의 이미지에 생성 정보가 남아 있는지 점검한다")
+    p.set_defaults(func=cmd_meta)
 
     p = sub.add_parser("sheet", help="이미 판별한 결과로 모아 보기 그림과 표만 다시 만든다")
     p.add_argument("--out", help="결과 폴더 (기본: out/preview)")

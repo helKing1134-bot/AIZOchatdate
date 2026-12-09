@@ -29,14 +29,17 @@ not = { smile = 0.7, angry = 0.6, crying = 0.6, surprised = 0.6, pout = 0.5, smi
 [labels."웃음"]
 any = { laughing = 1.0, ":d" = 0.85, grin = 0.85, smile = 0.8, light_smile = 0.7, "^_^" = 0.7, happy = 0.5 }
 not = { evil_smile = 0.8, evil_grin = 0.8, crazy_smile = 0.9, smirk = 0.6, smug = 0.6, nervous_smile = 0.6, crying = 0.6, tears = 0.4, tongue_out = 0.5, shaded_face = 0.5 }
+words = { happy = 0.6 }
 
 [labels."분노"]
 any = { angry = 1.0, anger_vein = 0.9, ">:(" = 0.9, glaring = 0.8, scowl = 0.8, shouting = 0.6, clenched_teeth = 0.5, "v-shaped_eyebrows" = 0.35, frown = 0.3 }
 not = { smile = 0.5, pout = 0.4, crying = 0.3 }
+words = { angry = 0.9 }
 
 [labels."슬픔"]
 any = { sad = 1.0, crying = 0.9, streaming_tears = 0.9, tears = 0.8, tearing_up = 0.7, frown = 0.3 }
 not = { smile = 0.5, angry = 0.5, empty_eyes = 0.5, laughing = 0.5 }
+words = { sad = 0.9 }
 
 [labels."당황"]
 any = { flustered = 1.0, panicking = 0.9, flying_sweatdrops = 0.8, nervous = 0.8, nervous_smile = 0.8, "@_@" = 0.8, confused = 0.7, worried = 0.6, sweatdrop = 0.6, wavy_mouth = 0.5, "?" = 0.4, sweat = 0.3 }
@@ -45,35 +48,44 @@ not = { angry = 0.4, crying = 0.4 }
 [labels."공포"]
 any = { scared = 1.0, turn_pale = 0.8, screaming = 0.6, panicking = 0.6, trembling = 0.5, constricted_pupils = 0.5, shaded_face = 0.3 }
 not = { smile = 0.5, angry = 0.5 }
+words = { scared = 0.9 }
 
 [labels."수줍음"]
 any = { embarrassed = 1.0, "full-face_blush" = 1.0, shy = 0.9, nose_blush = 0.5, blush = 0.45 }
 not = { drunk = 0.7, smile = 0.2 }
+words = { shy = 0.9 }
 
 [labels."경멸"]
 any = { disgust = 1.0, scowl = 0.7, jitome = 0.6, shaded_face = 0.5, frown = 0.45, smirk = 0.3, "half-closed_eyes" = 0.3 }
 not = { smile = 0.5, crying = 0.5, blush = 0.3 }
+words = { contempt = 0.9, disgust = 0.6 }
 
 [labels."절망"]
 any = { depressed = 1.0, empty_eyes = 0.9, "gloom_(expression)" = 0.9, shaded_face = 0.5, turn_pale = 0.5, crying = 0.5, streaming_tears = 0.5, tears = 0.4, "wide-eyed" = 0.3 }
 not = { smile = 0.6, angry = 0.5 }
+words = { despair = 0.95 }
 
 [labels."안도"]
 any = { sigh = 0.9, happy_tears = 0.7, light_smile = 0.6, closed_eyes = 0.5, smile = 0.35, sweatdrop = 0.3 }
 not = { angry = 0.6, grin = 0.5, laughing = 0.6, crying = 0.4 }
+words = { relief = 0.9 }
 
 [labels."집중"]
 any = { serious = 1.0, determined = 0.8, furrowed_brow = 0.5, "v-shaped_eyebrows" = 0.4, closed_mouth = 0.15 }
 not = { smile = 0.6, angry = 0.5, anger_vein = 0.6, open_mouth = 0.3 }
+words = { serious = 0.9 }
 
 [labels."권태로움"]
 any = { bored = 1.0, yawning = 0.8, "half-closed_eyes" = 0.6, sleepy = 0.6, "=_=" = 0.6, jitome = 0.5, expressionless = 0.4, sigh = 0.4 }
 not = { smile = 0.5, angry = 0.5, blush = 0.3 }
+words = { bored = 0.9, annoyed = 0.5 }
 
 [labels."장난"]
 any = { tongue_out = 0.9, ":p" = 0.9, ";p" = 0.9, naughty_face = 0.8, ";)" = 0.7, ";d" = 0.7, one_eye_closed = 0.6, smirk = 0.6, smug = 0.6, doyagao = 0.6, grin = 0.5 }
 not = { angry = 0.5, crying = 0.5 }
+words = { playful = 0.9 }
 
 [labels."위협"]
 any = { evil_smile = 0.9, evil_grin = 0.9, yandere = 0.9, crazy_eyes = 0.8, crazy_smile = 0.8, glaring = 0.7, shaded_face = 0.6, "v-shaped_eyebrows" = 0.3, angry = 0.3 }
 not = { blush = 0.3, crying = 0.4 }
+words = { threat = 0.9 }

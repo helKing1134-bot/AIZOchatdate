@@ -1,7 +1,18 @@
-"""태그 → 표정 이름 판별. 규칙 점수와 '확정한 이미지에서 배운 점수'를 섞는다."""
+"""태그 → 표정 이름 판별.
+
+근거는 세 가지다.
+  1. 규칙 점수: 설정의 [labels] 규칙에, 그림에서 읽은 태그와 생성 프롬프트의 태그를 넣어 계산한다.
+  2. 그림이 비슷한 본보기: 확정한 이미지와 표정 태그 분포가 비슷하면 같은 표정을 추천한다.
+  3. 프롬프트가 비슷한 본보기: 확정한 이미지와 '그 그림만의 프롬프트 태그'가 비슷하면 같은 표정을 추천한다.
+     프롬프트는 세트가 달라도 같은 말을 다시 쓰는 경우가 많아서, 한 세트만 확정해도 다른 세트로 퍼진다.
+
+프롬프트의 태그 가운데 그 세트의 그림 대부분에 들어 있는 것(캐릭터 생김새, 화풍 등)은 표정을 가리지 못한다.
+그래서 세트 안에서 얼마나 흔한지(df)를 세어, 흔한 태그일수록 근거로 덜 쓴다.
+"""
 
 from __future__ import annotations
 
+import re
 from typing import Iterable
 
 import numpy as np
@@ -14,21 +25,180 @@ _VOCAB = sorted(EXPRESSION_TAGS)
 _VOCAB_INDEX = {t: i for i, t in enumerate(_VOCAB)}
 KNN_TEMPERATURE = 0.05
 KNN_MAX_WEIGHT = 0.75
-KNN_HALF = 12  # 확정 이미지가 이만큼이면 규칙과 반반으로 섞는다
+KNN_HALF = 12             # 확정 이미지가 이만큼이면 규칙과 반반으로 섞는다
+
+MIN_SET_FOR_DF = 4        # 세트에 프롬프트 있는 그림이 이만큼은 있어야 '흔한 태그'를 가린다
+EXACT_PROMPT = 0.95       # 규칙의 태그가 프롬프트에 그대로 있을 때의 근거
+WORD_PROMPT = 0.70        # 규칙의 낱말이 프롬프트 태그 안에 들어 있을 때 (sad → sad_expression)
+DESIGN_DISCOUNT = 0.7     # 프롬프트에 늘 적혀 있는 생김새 태그를, 그림에서 읽은 값에서 깎는 정도
+NEGATED_DISCOUNT = 0.3    # 프롬프트가 'no_blush' 처럼 부정한 태그를 그림에서 읽었을 때 남기는 비율
+PROMPT_MATCH_MIN = 0.35   # 프롬프트 유사도가 이보다 낮으면 본보기로 치지 않는다
+NEGATIONS = ("no_", "without_", "not_")
+
+_SPLIT = re.compile(r"[_\-\s]+")
+_ALIASES = {"eyed": "eye"}
+
+# 프롬프트에 자유롭게 적는 감정 말을 가족으로 묶는다. 규칙의 words 에 가족 이름(왼쪽)을 적으면 오른쪽 말도 찾는다.
+WORD_FAMILIES = {
+    "scared": "terrified frightened afraid fear fearful horror horrified dread terror",
+    "angry": "anger furious fury rage enraged wrath mad",
+    "annoyed": "irritated irritation displeased tsk grumpy",
+    "sad": "sadness sorrow sorrowful melancholy melancholic grief lonely downcast gloomy miserable mournful",
+    "despair": "hopeless hopelessness devastated despairing anguish",
+    "happy": "joy joyful cheerful delighted glad happiness",
+    "surprised": "surprise shocked shock astonished startled amazed",
+    "shy": "bashful timid shyness",
+    "contempt": "scorn disdain condescending contemptuous sneer sneering mocking superior haughty",
+    "smug": "arrogant cocky",
+    "playful": "teasing tease mischievous mischief cheeky impish",
+    "relief": "relieved relaxed",
+    "bored": "boredom uninterested listless apathetic indifferent",
+    "serious": "focused focus concentrating concentration stern solemn",
+    "threat": "threatening menacing menace intimidating ominous",
+    "pain": "pained hurt agony suffering painful",
+    "disgust": "disgusted revulsion repulsed",
+    "sleepy": "drowsy tired exhausted",
+    "insane": "insanity crazy madness deranged manic psychotic unhinged",
+}
+LISTED_WORD = 0.90        # 규칙의 words 에 적은 낱말(또는 그 가족)이 프롬프트에 있을 때의 근거
 
 
-def rule_score(rule: LabelRule, tags: dict[str, float]) -> float:
-    """any 는 noisy-OR 로 합치고, not 은 곱해서 깎는다. 결과는 0~1."""
+# ── 태그 표기 맞추기 ─────────────────────────────────────────────
+def _stem(token: str) -> str:
+    token = _ALIASES.get(token, token)
+    if len(token) > 3 and token.endswith("s") and not token.endswith("ss"):
+        token = token[:-1]
+    return token
+
+
+def canon(tag: str) -> str:
+    """'half-closed_eyes' 와 'half_closed_eyes' 를 같은 것으로 본다."""
+    return "_".join(_stem(t) for t in _SPLIT.split(tag.lower()) if t)
+
+
+def tokens_of(tag: str) -> frozenset[str]:
+    return frozenset(_stem(t) for t in _SPLIT.split(tag.lower()) if t)
+
+
+def _wordlike(tokens: frozenset[str]) -> bool:
+    return bool(tokens) and all(t.isalpha() and len(t) >= 3 for t in tokens)
+
+
+_FAMILY_OF = {_stem(w): head for head, words in WORD_FAMILIES.items() for w in (head + " " + words).split()}
+
+
+def family_of(token: str) -> str:
+    """낱말이 속한 가족 이름. 가족이 없으면 낱말 그대로."""
+    return _FAMILY_OF.get(token, token)
+
+
+# ── 세트 안에서 프롬프트 태그가 얼마나 흔한가 ────────────────────
+class PromptContext:
+    def __init__(self, state: State):
+        groups: dict[tuple[str, str], list[Item]] = {}
+        everyone: list[Item] = []
+        for item in state.live():
+            if item.prompt_tags:
+                groups.setdefault((item.character, item.set_name), []).append(item)
+                everyone.append(item)
+        self._set_df = {key: self._df(items) for key, items in groups.items() if len(items) >= MIN_SET_FOR_DF}
+        self._all_df = self._df(everyone) if len(everyone) >= MIN_SET_FOR_DF else {}
+
+    @staticmethod
+    def _df(items: list[Item]) -> dict[str, float]:
+        counts: dict[str, int] = {}
+        for item in items:
+            for key in {canon(t) for t in item.prompt_tags}:
+                counts[key] = counts.get(key, 0) + 1
+        return {key: c / len(items) for key, c in counts.items()}
+
+    def df(self, item: Item, key: str) -> float:
+        """이 태그가 그 그림의 세트(또는 프로젝트 전체)에서 차지하는 비율. 0~1."""
+        in_set = self._set_df.get((item.character, item.set_name), {}).get(key, 0.0)
+        return max(in_set, self._all_df.get(key, 0.0))
+
+    def weights(self, item: Item) -> dict[str, float]:
+        """그 그림의 프롬프트 태그 → 무게. 흔한 태그와 약하게 적은 태그일수록 가볍다."""
+        out: dict[str, float] = {}
+        for tag, factor in item.prompt_tags.items():
+            key = canon(tag)
+            w = (1.0 - self.df(item, key)) ** 2 * min(1.0, factor)
+            if w > 0.01:
+                out[key] = max(out.get(key, 0.0), w)
+        return out
+
+    def distinct(self, item: Item, top: int = 12) -> list[tuple[str, float]]:
+        """그 그림만의 프롬프트 태그 (화면에 보여 주기 위한 것)."""
+        best: dict[str, tuple[str, float]] = {}
+        for tag, factor in item.prompt_tags.items():
+            key = canon(tag)
+            w = (1.0 - self.df(item, key)) ** 2 * min(1.0, factor)
+            if w >= 0.25 and (key not in best or w > best[key][1]):
+                best[key] = (tag, w)
+        return sorted(best.values(), key=lambda tw: -tw[1])[:top]
+
+
+# ── 규칙에 넣을 근거 ─────────────────────────────────────────────
+class Evidence:
+    """규칙이 태그 하나의 세기를 물으면, 그림에서 읽은 값과 프롬프트의 근거 중 큰 쪽을 준다."""
+
+    def __init__(self, item: Item, ctx: PromptContext | None = None):
+        self.tags = item.tags
+        self._df = (lambda key: ctx.df(item, key)) if ctx is not None else (lambda key: 0.0)
+        self.exact: dict[str, float] = {}
+        self.phrases: list[tuple[frozenset[str], float]] = []
+        self.negated: set[str] = set()
+        if ctx is None:
+            return
+        for tag, factor in item.prompt_tags.items():
+            if tag.startswith(NEGATIONS):
+                self.negated.add(canon(tag.split("_", 1)[1]))
+                continue
+            key = canon(tag)
+            strength = min(1.0, factor) * (1.0 - self._df(key))
+            if strength <= 0.01:
+                continue
+            self.exact[key] = max(self.exact.get(key, 0.0), strength)
+            self.phrases.append((tokens_of(tag), strength))
+
+    def get(self, tag: str, default: float = 0.0) -> float:
+        key = canon(tag)
+        seen = self.tags.get(tag, 0.0)
+        if seen:
+            seen *= 1.0 - DESIGN_DISCOUNT * self._df(key)
+            if key in self.negated:
+                seen *= NEGATED_DISCOUNT
+        said = EXACT_PROMPT * self.exact.get(key, 0.0)
+        if not said and self.phrases:
+            want = tokens_of(tag)
+            if _wordlike(want):
+                said = max((WORD_PROMPT * s for toks, s in self.phrases if want <= toks), default=0.0)
+        return max(seen, said, default)
+
+    def word(self, word: str) -> float:
+        """규칙의 words 에 적힌 낱말이 프롬프트에 얼마나 뚜렷이 있는가. 비슷한 말(가족)도 찾는다."""
+        want = {family_of(t) for t in tokens_of(word)}
+        if not want or not self.phrases:
+            return 0.0
+        return max((LISTED_WORD * s for toks, s in self.phrases if want <= {family_of(t) for t in toks}), default=0.0)
+
+
+def rule_score(rule: LabelRule, tags) -> float:
+    """any 는 noisy-OR 로 합치고, not 은 곱해서 깎는다. 결과는 0~1. tags 는 dict 또는 Evidence."""
     miss = 1.0
     for tag, weight in rule.any.items():
         miss *= 1.0 - weight * tags.get(tag, 0.0)
+    word = getattr(tags, "word", None)
+    if word is not None:
+        for name, weight in rule.words.items():
+            miss *= 1.0 - weight * word(name)
     score = 1.0 - miss
     for tag, weight in rule.not_.items():
         score *= 1.0 - weight * tags.get(tag, 0.0)
     return max(0.0, min(1.0, score))
 
 
-def rule_scores(cfg: Config, tags: dict[str, float]) -> dict[str, float]:
+def rule_scores(cfg: Config, tags) -> dict[str, float]:
     return {name: rule_score(rule, tags) for name, rule in cfg.labels.items()}
 
 
@@ -43,6 +213,7 @@ def unknown_rule_tags(cfg: Config, known: Iterable[str]) -> dict[str, list[str]]
     return out
 
 
+# ── 그림이 비슷한 본보기 ─────────────────────────────────────────
 def feature_vector(tags: dict[str, float]) -> np.ndarray:
     vec = np.zeros(len(_VOCAB), dtype=np.float32)
     for tag, p in tags.items():
@@ -105,36 +276,96 @@ class Learner:
         return out, beta
 
 
-def combined_scores(cfg: Config, item: Item, learner: Learner | None) -> dict[str, float]:
-    rules = rule_scores(cfg, item.tags)
-    if learner is None:
-        return rules
-    knn, beta = learner.scores(item)
-    if beta <= 0:
-        return rules
-    labels = set(rules) | set(knn)
-    return {l: (1 - beta) * rules.get(l, 0.0) + beta * knn.get(l, 0.0) for l in labels}
+# ── 프롬프트가 비슷한 본보기 ─────────────────────────────────────
+def prompt_similarity(a: dict[str, float], b: dict[str, float]) -> float:
+    """무게를 준 자카드 유사도. 같은 태그를 같은 무게로 가졌으면 1."""
+    if not a or not b:
+        return 0.0
+    shared = sum(min(a[k], b[k]) for k in a.keys() & b.keys())
+    total = sum(max(a.get(k, 0.0), b.get(k, 0.0)) for k in a.keys() | b.keys())
+    return shared / total if total > 0 else 0.0
+
+
+class PromptLearner:
+    """확정한 이미지와 '그 그림만의 프롬프트 태그'가 비슷한 이미지에 같은 표정을 추천한다."""
+
+    def __init__(self, state: State, ctx: PromptContext):
+        self.ctx = ctx
+        self.examples: list[tuple[str, str, dict[str, float]]] = []
+        for item in state.live():
+            if item.status == STATUS_CONFIRMED and item.label and item.prompt_tags:
+                weights = ctx.weights(item)
+                if weights:
+                    self.examples.append((item.id, item.label, weights))
+
+    def __len__(self) -> int:
+        return len(self.examples)
+
+    def scores(self, item: Item) -> dict[str, float]:
+        if not self.examples or not item.prompt_tags:
+            return {}
+        mine = self.ctx.weights(item)
+        out: dict[str, float] = {}
+        for example_id, label, weights in self.examples:
+            if example_id == item.id:
+                continue
+            sim = prompt_similarity(mine, weights)
+            if sim >= PROMPT_MATCH_MIN and sim > out.get(label, 0.0):
+                out[label] = sim
+        return out
+
+
+# ── 합치기 ───────────────────────────────────────────────────────
+class Classifier:
+    """판별에 필요한 것을 한 번 준비해 두고 여러 이미지에 쓴다."""
+
+    def __init__(self, cfg: Config, state: State, use_prompt: bool | None = None, learn: bool = True):
+        self.cfg = cfg
+        prompt_on = cfg.use_prompt if use_prompt is None else use_prompt
+        self.ctx = PromptContext(state) if prompt_on else None
+        self.learner = Learner(cfg, state) if learn else None
+        self.prompt_learner = PromptLearner(state, self.ctx) if (learn and self.ctx is not None) else None
+
+    def scores(self, item: Item) -> dict[str, float]:
+        scores = rule_scores(self.cfg, Evidence(item, self.ctx))
+        if self.learner is not None:
+            knn, beta = self.learner.scores(item)
+            if beta > 0:
+                labels = set(scores) | set(knn)
+                scores = {l: (1 - beta) * scores.get(l, 0.0) + beta * knn.get(l, 0.0) for l in labels}
+        if self.prompt_learner is not None:
+            for label, sim in self.prompt_learner.scores(item).items():
+                scores[label] = max(scores.get(label, 0.0), sim)
+        return scores
+
+    def rank(self, item: Item) -> list[tuple[str, float]]:
+        return sorted(self.scores(item).items(), key=lambda kv: (-kv[1], kv[0]))
+
+    def classify(self, item: Item) -> None:
+        """item.auto_* 를 채운다. 확정·제외 상태는 건드리지 않는다."""
+        if not item.tags and not (self.ctx is not None and item.prompt_tags):
+            item.auto_label, item.auto_score, item.auto_margin, item.alts = None, 0.0, 0.0, []
+            return
+        ranked = self.rank(item)
+        item.alts = [[l, round(s, 4)] for l, s in ranked[:5] if s > 0.01]
+        if not ranked or ranked[0][1] < self.cfg.min_score:
+            item.auto_label = self.cfg.fallback_label or (ranked[0][0] if ranked else None)
+            item.auto_score = round(ranked[0][1], 4) if ranked else 0.0
+            item.auto_margin = 0.0
+        else:
+            item.auto_label = ranked[0][0]
+            item.auto_score = round(ranked[0][1], 4)
+            second = ranked[1][1] if len(ranked) > 1 else 0.0
+            item.auto_margin = round(ranked[0][1] - second, 4)
+        if item.status == STATUS_NEW:
+            item.status = STATUS_AUTO
 
 
 def classify_item(cfg: Config, item: Item, learner: Learner | None = None) -> None:
-    """item.auto_* 를 채운다. 확정·제외 상태는 건드리지 않는다."""
-    if not item.tags:
-        item.auto_label, item.auto_score, item.auto_margin, item.alts = None, 0.0, 0.0, []
-        return
-    scores = combined_scores(cfg, item, learner)
-    ranked = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))
-    item.alts = [[l, round(s, 4)] for l, s in ranked[:5] if s > 0.01]
-    if not ranked or ranked[0][1] < cfg.min_score:
-        item.auto_label = cfg.fallback_label or (ranked[0][0] if ranked else None)
-        item.auto_score = round(ranked[0][1], 4) if ranked else 0.0
-        item.auto_margin = 0.0
-    else:
-        item.auto_label = ranked[0][0]
-        item.auto_score = round(ranked[0][1], 4)
-        second = ranked[1][1] if len(ranked) > 1 else 0.0
-        item.auto_margin = round(ranked[0][1] - second, 4)
-    if item.status == STATUS_NEW:
-        item.status = STATUS_AUTO
+    """이미지 하나를 규칙(과 주어진 본보기)만으로 판별한다. 프롬프트 근거는 쓰지 않는다."""
+    solo = Classifier.__new__(Classifier)
+    solo.cfg, solo.ctx, solo.learner, solo.prompt_learner = cfg, None, learner, None
+    solo.classify(item)
 
 
 def needs_review(cfg: Config, item: Item) -> bool:
@@ -147,15 +378,19 @@ def needs_review(cfg: Config, item: Item) -> bool:
 
 def relabel(cfg: Config, state: State) -> dict[str, int]:
     """확정되지 않은 모든 항목의 자동 판별을 다시 계산한다."""
-    learner = Learner(cfg, state)
-    stats = {"classified": 0, "untagged": 0, "needs_review": 0, "examples": len(learner)}
+    clf = Classifier(cfg, state)
+    stats = {
+        "classified": 0, "untagged": 0, "needs_review": 0,
+        "examples": len(clf.learner) if clf.learner else 0,
+        "prompt_examples": len(clf.prompt_learner) if clf.prompt_learner else 0,
+    }
     for item in state.live():
         if item.status not in (STATUS_NEW, STATUS_AUTO):
             continue
-        if not item.tags:
+        if not item.tags and not (clf.ctx is not None and item.prompt_tags):
             stats["untagged"] += 1
             continue
-        classify_item(cfg, item, learner)
+        clf.classify(item)
         stats["classified"] += 1
         if needs_review(cfg, item):
             stats["needs_review"] += 1

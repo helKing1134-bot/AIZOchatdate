@@ -35,14 +35,17 @@ not = { open_mouth = 0.55, grin = 0.7, laughing = 0.9, ":d" = 0.8, teeth = 0.3, 
 [labels."웃음"]
 any = { laughing = 1.0, ":d" = 0.85, grin = 0.85, xd = 0.8, ";d" = 0.8, "^_^" = 0.7, happy = 0.5, smile = 0.45 }
 not = { evil_smile = 0.8, evil_grin = 0.8, crazy_smile = 0.9, smirk = 0.5, smug = 0.5, nervous_smile = 0.6, forced_smile = 0.6, crying = 0.6, tears = 0.4 }
+words = { happy = 0.6 }
 
 [labels."분노"]
 any = { angry = 1.0, anger_vein = 0.9, ">:(" = 0.9, glaring = 0.8, scowl = 0.8, shouting = 0.6, clenched_teeth = 0.5, "v-shaped_eyebrows" = 0.35, frown = 0.3 }
 not = { smile = 0.5, pout = 0.4, crying = 0.3 }
+words = { angry = 0.9 }
 
 [labels."짜증"]
 any = { annoyed = 1.0, ":/" = 0.6, sigh = 0.5, jitome = 0.4, frown = 0.35 }
 not = { angry = 0.5, anger_vein = 0.5, smile = 0.5, crying = 0.5 }
+words = { annoyed = 0.9 }
 
 [labels."삐짐"]
 any = { pout = 1.0, ":t" = 0.9, ":<" = 0.5 }
@@ -51,6 +54,7 @@ not = { smile = 0.4 }
 [labels."슬픔"]
 any = { sad = 1.0, depressed = 0.9, "gloom_(expression)" = 0.8, tearing_up = 0.5, frown = 0.3, wavy_mouth = 0.3 }
 not = { crying = 0.6, streaming_tears = 0.8, smile = 0.5, angry = 0.5 }
+words = { sad = 0.9 }
 
 [labels."울음"]
 any = { crying = 1.0, streaming_tears = 1.0, crying_with_eyes_open = 1.0, tears = 0.75, tearing_up = 0.6, teardrop = 0.6 }
@@ -59,6 +63,7 @@ not = { laughing = 0.5, smile = 0.3 }
 [labels."놀람"]
 any = { surprised = 1.0, "wide-eyed" = 0.8, "o_o" = 0.8, "0_0" = 0.8, ":o" = 0.6, "!?" = 0.6, "!!" = 0.5, "!" = 0.4, constricted_pupils = 0.3 }
 not = { scared = 0.5, smile = 0.4, crying = 0.4 }
+words = { surprised = 0.9 }
 
 [labels."당황"]
 any = { flustered = 1.0, panicking = 0.9, flying_sweatdrops = 0.8, nervous = 0.8, nervous_smile = 0.8, "@_@" = 0.8, confused = 0.7, worried = 0.6, sweatdrop = 0.6, wavy_mouth = 0.5, "?" = 0.4, sweat = 0.3 }
@@ -67,18 +72,22 @@ not = { angry = 0.4, crying = 0.4 }
 [labels."부끄러움"]
 any = { embarrassed = 1.0, "full-face_blush" = 1.0, shy = 0.9, nose_blush = 0.5, blush = 0.45 }
 not = { drunk = 0.7, smile = 0.2 }
+words = { shy = 0.9 }
 
 [labels."조소"]
 any = { smirk = 1.0, smug = 1.0, evil_smile = 0.9, evil_grin = 0.9, doyagao = 0.9, naughty_face = 0.5 }
 not = { crazy_smile = 0.5 }
+words = { contempt = 0.8, smug = 0.8 }
 
 [labels."공포"]
 any = { scared = 1.0, turn_pale = 0.8, screaming = 0.6, panicking = 0.6, trembling = 0.5, constricted_pupils = 0.5, shaded_face = 0.3 }
 not = { smile = 0.5, angry = 0.5 }
+words = { scared = 0.9 }
 
 [labels."졸림"]
 any = { sleepy = 1.0, yawning = 1.0, sleeping = 0.9, zzz = 0.9, "=_=" = 0.6, "u_u" = 0.6, "half-closed_eyes" = 0.25 }
 not = { smile = 0.3 }
+words = { sleepy = 0.8 }
 
 [labels."윙크"]
 any = { ";)" = 1.0, one_eye_closed = 0.85, ";d" = 0.6, ";o" = 0.6, ";p" = 0.6 }
@@ -87,18 +96,22 @@ not = { wince = 0.7, pain = 0.7, crying = 0.5 }
 [labels."진지"]
 any = { serious = 1.0, determined = 0.8, furrowed_brow = 0.4, "v-shaped_eyebrows" = 0.35, closed_mouth = 0.15 }
 not = { smile = 0.6, angry = 0.5, anger_vein = 0.6, open_mouth = 0.3 }
+words = { serious = 0.9 }
 
 [labels."고통"]
 any = { pain = 1.0, wince = 0.9, grimace = 0.9, "x_x" = 0.6, ">_<" = 0.5, clenched_teeth = 0.4 }
 not = { smile = 0.5 }
+words = { pain = 0.9 }
 
 [labels."광기"]
 any = { crazy_smile = 1.0, crazy_eyes = 1.0, crazy = 1.0, yandere = 1.0, empty_eyes = 0.5, constricted_pupils = 0.3 }
 not = {}
+words = { insane = 0.9 }
 
 [labels."혐오"]
 any = { disgust = 1.0, shaded_face = 0.5, scowl = 0.4, jitome = 0.4, frown = 0.3 }
 not = { smile = 0.5 }
+words = { disgust = 0.9 }
 '''
 
 DEFAULT_CONFIG_HEAD = '''\
@@ -141,6 +154,7 @@ review_below = 0.55        # 최고 점수가 이보다 낮으면 '검수 필요
 review_margin = 0.15       # 1위와 2위의 점수 차가 이보다 작으면 '검수 필요'
 knn_k = 5                  # 확정한 이미지에서 배울 때 참고할 이웃 수
 knn_min_examples = 6       # 확정 이미지가 이 수 이상 쌓이면 배우기 시작
+use_prompt = true          # 이미지에 들어 있는 생성 프롬프트(NovelAI)를 판별에 함께 쓴다
 
 [organize]
 mode = "copy"             # copy = inbox 원본 유지, move = 정리본을 만든 뒤 inbox 에서 삭제
@@ -155,7 +169,7 @@ character_width = 0       # 캐릭터 번호 자리수. 0 = 자동
 format = "auto"           # auto | keep | png | webp | jpg  (auto: 확장자가 섞여 있으면 png 로 통일)
 max_side = 0              # 긴 변 최대 픽셀. 0 = 원본 크기
 quality = 90              # webp/jpg 품질
-strip_metadata = false    # true 면 다시 인코딩해서 PNG 텍스트 정보(생성 프롬프트 등)를 지웁니다
+strip_metadata = false    # true 면 호스팅 사본에서 생성 정보(프롬프트 등)를 지웁니다. 텍스트 칸과 알파 채널의 숨은 사본 모두
 
 [hosting]
 provider = "github"
@@ -181,6 +195,9 @@ max_rating = "sensitive"      # 모아 보기 그림에 보여 줄 수위 상한
 # ── 표정 규칙 ────────────────────────────────────────────────────
 # any: 이 태그가 강하게 잡힐수록 점수가 오릅니다 (가중치 0~1)
 # not: 이 태그가 강하게 잡힐수록 점수가 깎입니다 (가중치 0~1)
+# words: 이미지에 든 생성 프롬프트(NovelAI)에 이 낱말이 있으면 점수가 오릅니다.
+#        비슷한 말도 함께 찾습니다 (scared 는 terrified, afraid, horror … 도 포함).
+#        프롬프트에 쓰는 자기만의 말을 넣어도 됩니다. 예: words = { pointing = 0.8 }
 # 표정 이름은 자유롭게 바꾸거나 추가, 삭제할 수 있습니다.
 # 여기 적힌 순서가 번호를 처음 매길 때의 순서가 됩니다.
 
@@ -197,6 +214,7 @@ class LabelRule:
     name: str
     any: dict[str, float] = field(default_factory=dict)
     not_: dict[str, float] = field(default_factory=dict)
+    words: dict[str, float] = field(default_factory=dict)   # 생성 프롬프트에서만 찾는 낱말
 
 
 @dataclass
@@ -231,6 +249,7 @@ class Config:
     review_margin: float = 0.15
     knn_k: int = 5
     knn_min_examples: int = 6
+    use_prompt: bool = True
     # organize
     organize_mode: str = "copy"
     # codes
@@ -390,6 +409,7 @@ def parse_config(root: Path, data: dict[str, Any]) -> Config:
     cfg.review_margin = float(classify.get("review_margin", cfg.review_margin))
     cfg.knn_k = max(1, int(classify.get("knn_k", cfg.knn_k)))
     cfg.knn_min_examples = max(1, int(classify.get("knn_min_examples", cfg.knn_min_examples)))
+    cfg.use_prompt = bool(classify.get("use_prompt", True))
 
     organize = section("organize")
     cfg.organize_mode = _choice(organize.get("mode", "copy"), ("copy", "move"), "organize.mode")
@@ -449,6 +469,7 @@ def parse_config(root: Path, data: dict[str, Any]) -> Config:
             name=str(name),
             any=_weights(raw.get("any"), f'labels."{name}".any'),
             not_=_weights(raw.get("not"), f'labels."{name}".not'),
+            words=_weights(raw.get("words"), f'labels."{name}".words'),
         )
     return cfg
 

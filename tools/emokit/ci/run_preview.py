@@ -24,6 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--source", action="append", required=True, help="이미지 폴더 (여러 번 줄 수 있음). 폴더 이름이 세트 이름이 된다")
     parser.add_argument("--config", required=True, help="emokit 설정 파일")
     parser.add_argument("--out", required=True, help="결과 폴더")
+    parser.add_argument("--adopt-names", action="store_true", help="이름이 붙은 파일을 그 이름으로 확정한 뒤 나머지를 추천")
     args = parser.parse_args(argv)
 
     from emokit import __version__
@@ -48,7 +49,10 @@ def main(argv: list[str] | None = None) -> int:
         shutil.copytree(src, inbox / src.name)
         copied += sum(1 for p in src.rglob("*") if p.is_file())
 
-    code = emokit_main(["-C", str(project), "preview", "--out", str(out)])
+    command = ["-C", str(project), "preview", "--out", str(out)]
+    if args.adopt_names:
+        command.append("--adopt-names")
+    code = emokit_main(command)
     if code != 0:
         return code
 
