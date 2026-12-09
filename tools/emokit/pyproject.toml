@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "emokit"
+version = "0.3.0"
+description = "챗봇 표정 이미지 정리기: 표정 판별, 이름과 번호 부여, 호스팅 사본과 프롬프트 문구 생성"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "Pillow>=10",
+    "numpy>=1.24",
+    "tomli>=2; python_version < '3.11'",
+]
+
+[project.optional-dependencies]
+tagger = ["onnxruntime>=1.17"]
+dev = ["pytest>=7"]
+
+[project.scripts]
+emokit = "emokit.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["emokit*"]
+
+[tool.setuptools.package-data]
+emokit = ["review/*.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
