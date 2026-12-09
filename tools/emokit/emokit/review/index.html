@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>표정 검수</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --desk: #34373c;     /* 작업대: 그림 색을 왜곡하지 않는 중간 회색 */
+  --well: #1f2124;     /* 그림이 놓이는 칸 */
+  --panel: #2a2c30;
+  --line: #474a51;
+  --ink: #f1efe9;
+  --dim: #a9acb3;
+  --ok: #5fc9a8;       /* 확정 */
+  --ask: #f2b84b;      /* 검수 필요 */
+  --auto: #8fb4ff;     /* 추천 */
+  --off: #7d8087;      /* 제외 */
+  --tile: 150px;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--desk); color: var(--ink);
+  font: 14px/1.45 "Pretendard Variable", Pretendard, "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+  display: grid; grid-template-rows: auto 1fr auto; overflow: hidden;
+}
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.num { font-variant-numeric: tabular-nums; }
+
+/* ── 위쪽 띠 ── */
+.top { display: flex; align-items: center; gap: 20px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.top h1 { font-size: 17px; font-weight: 700; margin: 0; white-space: nowrap; }
+.tally { flex: 1; min-width: 160px; }
+.tally-text { font-size: 13px; color: var(--dim); display: flex; gap: 14px; flex-wrap: wrap; }
+.tally-text b { color: var(--ink); font-weight: 600; }
+.bar { display: flex; height: 6px; margin-top: 6px; background: var(--well); border-radius: 3px; overflow: hidden; }
+.bar i { display: block; height: 100%; }
+.bar .b-ok { background: var(--ok); } .bar .b-auto { background: var(--auto); }
+.bar .b-ask { background: var(--ask); } .bar .b-off { background: var(--off); }
+.btn { background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; white-space: nowrap; }
+.btn:hover { border-color: var(--dim); }
+.btn-main { background: var(--ink); color: #1c1d20; border-color: var(--ink); font-weight: 600; }
+.btn-main:hover { background: #fff; }
+
+/* ── 가운데 ── */
+.mid { display: grid; grid-template-columns: 200px minmax(0, 1fr) 300px; min-height: 0; }
+.side, .detail { background: var(--panel); overflow-y: auto; padding: 14px; }
+.side { border-right: 1px solid var(--line); }
+.detail { border-left: 1px solid var(--line); }
+.side h2, .detail h2 { font-size: 12px; font-weight: 600; color: var(--dim); margin: 18px 0 6px; }
+.side h2:first-child, .detail h2:first-child { margin-top: 0; }
+.pick { display: flex; justify-content: space-between; align-items: center; width: 100%; text-align: left; background: none; border: 0; border-radius: 5px; padding: 5px 8px; }
+.pick:hover { background: #ffffff10; }
+.pick[aria-pressed="true"] { background: #ffffff1c; font-weight: 600; }
+.pick .num { color: var(--dim); font-size: 12px; }
+.pick .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; }
+.side label { display: flex; align-items: center; gap: 8px; padding: 5px 8px; }
+.side input[type=range] { width: 100%; min-width: 0; }
+.side label .hint { white-space: nowrap; }
+
+.grid-wrap { overflow-y: auto; padding: 14px 16px 40px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr)); gap: 10px; }
+.group { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 10px; margin: 14px 0 0; font-size: 15px; font-weight: 700; }
+.group:first-child { margin-top: 0; }
+.group .num { font-size: 12px; font-weight: 400; color: var(--dim); }
+.tile { position: relative; cursor: pointer; user-select: none; display: flex; flex-direction: column; padding: 0; text-align: left; background: var(--well); border: 2px solid transparent; border-radius: 6px; overflow: hidden; }
+.tile .pic {
+  position: relative; aspect-ratio: 1; overflow: hidden;
+  background: conic-gradient(#26282c 25%, #1f2124 0 50%, #26282c 0 75%, #1f2124 0) 0 0 / 16px 16px;
+}
+.tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+.tile .cap { display: flex; align-items: center; gap: 6px; padding: 5px 6px; min-height: 30px; background: var(--panel); }
+.tile.is-sel { border-color: #fff; }
+.tile.is-focus { box-shadow: 0 0 0 2px var(--desk), 0 0 0 4px #fff; z-index: 1; }
+.tile.is-off img { opacity: .3; }
+.chip { font-size: 12px; line-height: 1; padding: 4px 7px; border-radius: 10px; border: 1px solid transparent; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip.c-ok { background: var(--ok); color: #10221c; font-weight: 600; }
+.chip.c-auto { border-color: var(--auto); color: var(--auto); }
+.chip.c-ask { border: 1px dashed var(--ask); color: var(--ask); }
+.chip.c-off { color: var(--off); text-decoration: line-through; }
+.chip.c-none { color: var(--dim); }
+.pct { font-size: 11px; color: var(--dim); margin-left: auto; }
+.empty { grid-column: 1 / -1; padding: 60px 20px; text-align: center; color: var(--dim); }
+.empty b { display: block; color: var(--ink); font-size: 16px; margin-bottom: 6px; }
+
+/* ── 오른쪽 상세 ── */
+.big { position: relative; background: var(--well); border-radius: 6px; aspect-ratio: 1; overflow: hidden; }
+.big img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.fname { margin: 8px 0 0; word-break: break-all; }
+.meta { color: var(--dim); font-size: 12px; }
+.alt { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; width: 100%; text-align: left; background: none; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin-bottom: 5px; }
+.alt:hover { border-color: var(--dim); }
+.alt .meter, .tag .meter { grid-column: 1 / -1; height: 3px; background: var(--well); border-radius: 2px; }
+.alt .meter i, .tag .meter i { display: block; height: 100%; background: var(--auto); border-radius: 2px; }
+.tag { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; font-size: 12px; margin-bottom: 5px; }
+.tag .meter i { background: var(--dim); }
+.axes input { width: 100%; background: var(--well); border: 1px solid var(--line); border-radius: 5px; padding: 5px 8px; margin-bottom: 6px; }
+.hint { color: var(--dim); font-size: 12px; }
+
+/* ── 아래 표정 자판: 이 화면의 주인공 ── */
+.dock { background: #1c1d20; border-top: 1px solid var(--line); padding: 10px 16px 12px; }
+.dock-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.dock-say { font-size: 12px; color: var(--dim); margin: 0 0 8px; }
+.key { display: inline-flex; align-items: center; gap: 7px; background: #2f3237; border: 1px solid #54585f; border-bottom-width: 3px; border-radius: 7px; padding: 5px 11px 5px 6px; font-weight: 600; }
+.key:hover { background: #3a3e44; }
+.key:active { border-bottom-width: 1px; transform: translateY(2px); }
+.key kbd { font: inherit; font-size: 11px; font-weight: 700; min-width: 20px; text-align: center; padding: 2px 4px; border-radius: 4px; background: var(--ink); color: #1c1d20; }
+.key kbd:empty { display: none; }
+.key .num { font-size: 11px; font-weight: 400; color: var(--dim); }
+.key.k-act { background: transparent; font-weight: 500; }
+.key.k-accept { border-color: var(--ok); }
+.dock input { background: #2f3237; border: 1px solid #54585f; border-radius: 7px; padding: 6px 10px; width: 150px; }
+.sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 6px; }
+
+.toast { position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); background: var(--ink); color: #1c1d20; padding: 9px 14px; border-radius: 8px; display: none; gap: 14px; align-items: center; box-shadow: 0 6px 24px #0008; z-index: 20; }
+.toast.on { display: flex; }
+.toast button { background: none; border: 0; font-weight: 700; text-decoration: underline; color: inherit; padding: 0; }
+.toast.err { background: #ffb4a8; }
+.over { position: fixed; inset: 0; background: #000d; display: none; place-items: center; z-index: 30; padding: 24px; }
+.over.on { display: grid; }
+.over img { max-width: 100%; max-height: calc(100vh - 48px); }
+.done { position: fixed; inset: 0; background: var(--desk); display: none; place-items: center; z-index: 40; text-align: center; padding: 24px; }
+.done.on { display: grid; }
+.done h2 { font-size: 22px; margin: 0 0 8px; }
+
+@media (max-width: 900px) {
+  body { overflow: auto; display: block; }
+  .top { flex-wrap: wrap; gap: 10px; }
+  .mid { grid-template-columns: 1fr; }
+  .side, .detail { border: 0; border-bottom: 1px solid var(--line); }
+  .grid-wrap { overflow: visible; }
+  .dock { position: sticky; bottom: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .key:active { transform: none; } }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <h1 id="title">표정 검수</h1>
+  <div class="tally" aria-live="polite">
+    <div class="tally-text" id="tallyText"></div>
+    <div class="bar" id="tallyBar" role="img" aria-label="검수 진행 상황"></div>
+  </div>
+  <button class="btn" id="btnConfident" title="'검수 필요' 표시가 없는 추천을 한꺼번에 확정합니다">확신 높은 추천 모두 확정</button>
+  <button class="btn" id="btnResuggest" title="지금까지 확정한 이미지를 본보기로 나머지 추천을 다시 계산합니다">확정한 것을 보고 다시 추천</button>
+  <button class="btn btn-main" id="btnFinish">완료하고 닫기</button>
+</header>
+
+<div class="mid">
+  <nav class="side" aria-label="보기 설정">
+    <h2>보기</h2>
+    <div id="views"></div>
+    <h2>배치</h2>
+    <label><input type="checkbox" id="optGroup" checked> 표정별로 묶기</label>
+    <label title="얼굴을 찾은 이미지는 얼굴 주변만 크게 보여 줍니다"><input type="checkbox" id="optFace" checked> 얼굴 확대</label>
+    <label title="그림 크기"><span class="hint">크기</span><input type="range" id="optSize" min="100" max="280" value="150"></label>
+    <h2>캐릭터</h2>
+    <div id="chars"></div>
+    <h2>세트</h2>
+    <div id="sets"></div>
+    <h2>표정</h2>
+    <div id="labelFilter"></div>
+  </nav>
+
+  <main class="grid-wrap" id="gridWrap">
+    <div class="grid" id="grid" role="listbox" aria-multiselectable="true" aria-label="이미지 목록"></div>
+  </main>
+
+  <aside class="detail" id="detail" aria-label="선택한 이미지"></aside>
+</div>
+
+<footer class="dock">
+  <p class="dock-say" id="dockSay"></p>
+  <div class="dock-row" id="dockKeys"></div>
+</footer>
+
+<div class="toast" id="toast" role="status"><span id="toastText"></span><button id="toastUndo">되돌리기</button></div>
+<div class="over" id="over"><img id="overImg" alt=""></div>
+<div class="done" id="done"><div><h2>검수 내용을 저장했습니다</h2><p>이 탭은 닫아도 됩니다. 명령 창으로 돌아가면 다음 단계가 이어집니다.</p></div></div>
+<datalist id="labelList"></datalist><datalist id="charList"></datalist><datalist id="setList"></datalist>
+
+<script>
+"use strict";
+const TOKEN = "__EMOKIT_TOKEN__";
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const KEYS = ["1","2","3","4","5","6","7","8","9","0"];
+const VIEWS = [
+  ["review", "검수 필요", "var(--ask)"], ["pending", "아직 확정 안 함", "var(--auto)"],
+  ["confirmed", "확정", "var(--ok)"], ["excluded", "제외", "var(--off)"], ["all", "전체", "transparent"],
+];
+const S = { items: new Map(), order: [], labels: [], view: "review", character: "", set: "", label: "",
+            group: true, face: true, sel: new Set(), focus: null, anchor: null, undo: null, tiles: new Map(), shown: [] };
+
+/* ── 서버 ── */
+async function call(path, body) {
+  const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Emokit-Token": TOKEN }, body: JSON.stringify(body || {}) });
+  const data = await res.json().catch(() => ({ error: "응답을 읽을 수 없습니다." }));
+  if (!res.ok) throw new Error(data.error || ("오류 " + res.status));
+  return data;
+}
+function absorb(data, replaceAll) {
+  if (replaceAll) { S.items.clear(); S.order = []; }
+  for (const it of data.items || []) { if (!S.items.has(it.id)) S.order.push(it.id); S.items.set(it.id, it); }
+  if (data.labels) S.labels = data.labels;
+}
+async function load() {
+  const res = await fetch("/api/state?t=" + encodeURIComponent(TOKEN));
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "불러오지 못했습니다.");
+  absorb(data, true);
+  $("title").textContent = data.project + " 표정 검수";
+  document.title = data.project + " 표정 검수";
+  if (!viewItems("review").length) S.view = viewItems("pending").length ? "pending" : "all";
+  render();
+}
+
+/* ── 계산 ── */
+const eff = (it) => it.status === "confirmed" ? it.label : it.status === "excluded" ? null : it.auto_label;
+function inView(it, view) {
+  if (view === "review") return it.needs_review;
+  if (view === "pending") return it.status === "new" || it.status === "auto";
+  if (view === "confirmed") return it.status === "confirmed";
+  if (view === "excluded") return it.status === "excluded";
+  return true;
+}
+const all = () => S.order.map((id) => S.items.get(id));
+const viewItems = (view) => all().filter((it) => inView(it, view));
+function visible() {
+  let list = viewItems(S.view).filter((it) =>
+    (!S.character || it.character === S.character) && (!S.set || it.set_name === S.set) && (!S.label || eff(it) === S.label));
+  if (S.group) {
+    const rank = (it) => { const i = S.labels.indexOf(eff(it)); return i < 0 ? 1e9 : i; };
+    const pos = new Map(S.order.map((id, i) => [id, i]));
+    list = list.slice().sort((a, b) => rank(a) - rank(b) || pos.get(a.id) - pos.get(b.id));
+  }
+  return list;
+}
+
+/* ── 그리기 ── */
+function render() { renderTally(); renderSide(); renderGrid(); renderDetail(); renderDock(); renderLists(); }
+
+function renderTally() {
+  const items = all(), n = items.length;
+  const c = { ok: 0, auto: 0, ask: 0, off: 0 };
+  for (const it of items) {
+    if (it.status === "confirmed") c.ok++; else if (it.status === "excluded") c.off++;
+    else if (it.needs_review) c.ask++; else c.auto++;
+  }
+  const t = $("tallyText"); t.replaceChildren();
+  const part = (label, value) => { const s = el("span"); s.append(label + " ", el("b", "num", String(value))); return s; };
+  t.append(part("전체", n), part("확정", c.ok), part("추천", c.auto), part("검수 필요", c.ask), part("제외", c.off));
+  const bar = $("tallyBar"); bar.replaceChildren();
+  for (const [k, cls] of [["ok", "b-ok"], ["auto", "b-auto"], ["ask", "b-ask"], ["off", "b-off"]]) {
+    const i = el("i", cls); i.style.width = (n ? c[k] / n * 100 : 0) + "%"; bar.append(i);
+  }
+  $("btnConfident").disabled = c.auto === 0;
+}
+
+function pickButton(text, count, pressed, onClick, dot) {
+  const b = el("button", "pick"); b.type = "button"; b.setAttribute("aria-pressed", String(pressed));
+  const left = el("span");
+  if (dot) { const d = el("span", "dot"); d.style.background = dot; if (dot === "transparent") d.style.outline = "1px solid var(--dim)"; left.append(d); }
+  left.append(text); b.append(left, el("span", "num", String(count)));
+  b.addEventListener("click", onClick); return b;
+}
+function renderSide() {
+  const views = $("views"); views.replaceChildren();
+  for (const [key, name, dot] of VIEWS)
+    views.append(pickButton(name, viewItems(key).length, S.view === key, () => { S.view = key; clearSel(); render(); }, dot));
+  const base = viewItems(S.view);
+  const fill = (box, values, current, setter, allName) => {
+    box.replaceChildren(pickButton(allName, base.length, !current, () => { setter(""); clearSel(); render(); }));
+    for (const [v, cnt] of values) box.append(pickButton(v, cnt, current === v, () => { setter(v); clearSel(); render(); }));
+  };
+  const count = (fn) => { const m = new Map(); for (const it of base) { const k = fn(it); if (k) m.set(k, (m.get(k) || 0) + 1); } return [...m.entries()]; };
+  fill($("chars"), count((it) => it.character).sort(), S.character, (v) => S.character = v, "모든 캐릭터");
+  fill($("sets"), count((it) => it.set_name).sort(), S.set, (v) => S.set = v, "모든 세트");
+  const lc = new Map(count(eff));
+  fill($("labelFilter"), S.labels.filter((l) => lc.has(l)).map((l) => [l, lc.get(l)]), S.label, (v) => S.label = v, "모든 표정");
+}
+
+function chipFor(it) {
+  if (it.status === "confirmed") return ["c-ok", it.label, ""];
+  if (it.status === "excluded") return ["c-off", "제외", ""];
+  if (!it.auto_label) return ["c-none", it.tagged ? "판별 실패" : "판별 전", ""];
+  const pct = Math.round(it.auto_score * 100) + "%";
+  return it.needs_review ? ["c-ask", "? " + it.auto_label, pct] : ["c-auto", it.auto_label, pct];
+}
+const thumbUrl = (it) => "/thumb/" + it.id + "?t=" + encodeURIComponent(TOKEN) + (S.face && it.has_face ? "&face=1" : "");
+function tileFor(it) {
+  let t = S.tiles.get(it.id);
+  if (!t) {
+    t = el("div", "tile"); t.setAttribute("role", "option"); t.dataset.id = it.id;
+    const pic = el("span", "pic"); const img = el("img"); img.loading = "lazy"; img.alt = "";
+    img.src = thumbUrl(it); pic.append(img);
+    const cap = el("span", "cap"); cap.append(el("span", "chip"), el("span", "pct num"));
+    t.append(pic, cap);
+    t.addEventListener("click", (e) => clickTile(it.id, e));
+    t.addEventListener("dblclick", () => openOver(it.id));
+    S.tiles.set(it.id, t);
+  }
+  const [cls, text, pct] = chipFor(it);
+  const chip = t.querySelector(".chip"); chip.className = "chip " + cls; chip.textContent = text;
+  t.querySelector(".pct").textContent = pct;
+  t.classList.toggle("is-off", it.status === "excluded");
+  t.classList.toggle("is-sel", S.sel.has(it.id));
+  t.classList.toggle("is-focus", S.focus === it.id);
+  t.setAttribute("aria-selected", String(S.sel.has(it.id)));
+  t.title = it.name + " (" + it.character + " / " + it.set_name + ")";
+  return t;
+}
+function renderGrid() {
+  const list = visible(); S.shown = list.map((it) => it.id);
+  const grid = $("grid"); const frag = document.createDocumentFragment();
+  if (!list.length) {
+    const e = el("div", "empty");
+    const total = S.items.size;
+    if (!total) e.append(el("b", null, "아직 이미지가 없습니다"), "inbox 폴더에 이미지를 넣고 emokit run 을 다시 실행하세요.");
+    else if (S.view === "review") e.append(el("b", null, "검수가 필요한 이미지가 없습니다"), "'아직 확정 안 함' 보기에서 추천을 확인하거나, 위의 '확신 높은 추천 모두 확정'을 누르세요.");
+    else e.append(el("b", null, "이 조건에 맞는 이미지가 없습니다"), "왼쪽에서 다른 보기나 조건을 고르세요.");
+    frag.append(e);
+  } else if (S.group) {
+    let cur = Symbol(); let head = null; let n = 0;
+    const close = () => { if (head) head.querySelector(".num").textContent = n + "장"; };
+    for (const it of list) {
+      const l = eff(it);
+      if (l !== cur) { close(); cur = l; n = 0; head = el("h3", "group"); head.append(l || "표정 없음", el("span", "num")); frag.append(head); }
+      n++; frag.append(tileFor(it));
+    }
+    close();
+  } else for (const it of list) frag.append(tileFor(it));
+  grid.replaceChildren(frag);
+}
+
+function meterRow(cls, name, value) {
+  const row = el(cls === "alt" ? "button" : "div", cls);
+  row.append(el("span", null, name), el("span", "num", Math.round(value * 100) + "%"));
+  const m = el("span", "meter"); const i = el("i"); i.style.width = Math.min(100, value * 100) + "%"; m.append(i); row.append(m);
+  return row;
+}
+function renderDetail() {
+  const d = $("detail"); d.replaceChildren();
+  const ids = [...S.sel];
+  if (!ids.length) { d.append(el("h2", null, "선택한 이미지"), el("p", "hint", "이미지를 눌러 고르세요. Ctrl 을 누른 채 누르면 여러 장, Shift 를 누른 채 누르면 사이의 이미지가 모두 선택됩니다.")); return; }
+  const it = S.items.get(S.focus && S.sel.has(S.focus) ? S.focus : ids[0]);
+  d.append(el("h2", null, ids.length > 1 ? ids.length + "장 선택함" : "선택한 이미지"));
+  const big = el("div", "big"); const img = el("img"); img.alt = it.name; img.src = "/full/" + it.id + "?t=" + encodeURIComponent(TOKEN); big.append(img);
+  big.addEventListener("click", () => openOver(it.id)); big.style.cursor = "zoom-in"; d.append(big);
+  d.append(el("p", "fname", it.name), el("p", "meta num", it.width + " × " + it.height + " " + it.ext + (it.animated ? " (움직이는 이미지)" : "")));
+  if (it.alts && it.alts.length) {
+    d.append(el("h2", null, "추천 후보 (누르면 그 표정으로 확정)"));
+    for (const [label, score] of it.alts) { const b = meterRow("alt", label, score); b.type = "button"; b.addEventListener("click", () => applyLabel(label)); d.append(b); }
+  }
+  if (it.tags && it.tags.length) {
+    d.append(el("h2", null, "모델이 본 특징"));
+    for (const [tag, p] of it.tags) d.append(meterRow("tag", tag, p));
+  }
+  d.append(el("h2", null, "캐릭터와 세트 바꾸기"));
+  const box = el("div", "axes");
+  const ci = el("input"); ci.setAttribute("list", "charList"); ci.value = it.character; ci.setAttribute("aria-label", "캐릭터");
+  const si = el("input"); si.setAttribute("list", "setList"); si.value = it.set_name; si.setAttribute("aria-label", "세트");
+  const ok = el("button", "btn", ids.length > 1 ? ids.length + "장에 적용" : "적용"); ok.type = "button";
+  ok.addEventListener("click", () => act("/api/axes", { ids, character: ci.value, set_name: si.value }, ids, "캐릭터와 세트를 바꿨습니다"));
+  box.append(ci, si, ok); d.append(box);
+}
+
+function renderDock() {
+  const n = S.sel.size;
+  $("dockSay").textContent = n ? n + "장을 골랐습니다. 붙일 표정을 누르거나 숫자 키를 누르세요." : "이미지를 고른 뒤 표정을 누르세요. 방향키로 이동, Enter 는 추천대로 확정, X 는 제외, U 는 확정 취소, Space 는 크게 보기입니다.";
+  const row = $("dockKeys"); row.replaceChildren();
+  const counts = new Map(); for (const it of S.items.values()) if (it.status === "confirmed") counts.set(it.label, (counts.get(it.label) || 0) + 1);
+  S.labels.forEach((label, i) => {
+    const b = el("button", "key"); b.type = "button";
+    b.append(el("kbd", null, KEYS[i] || ""), label);
+    if (counts.get(label)) b.append(el("span", "num", String(counts.get(label))));
+    b.addEventListener("click", () => applyLabel(label)); row.append(b);
+  });
+  const input = el("input"); input.id = "newLabel"; input.placeholder = "새 표정 이름 (/)"; input.setAttribute("list", "labelList"); input.setAttribute("aria-label", "새 표정 이름");
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && input.value.trim()) { const v = input.value.trim(); input.value = ""; S.sel.size ? applyLabel(v) : addLabel(v); input.blur(); }
+    if (e.key === "Escape") input.blur();
+  });
+  row.append(input, el("span", "sep"));
+  const action = (cls, key, text, fn) => { const b = el("button", "key k-act " + cls); b.type = "button"; b.append(el("kbd", null, key), text); b.addEventListener("click", fn); row.append(b); };
+  action("k-accept", "Enter", "추천대로 확정", acceptSel);
+  action("", "X", "제외", excludeSel);
+  action("", "U", "확정 취소", resetSel);
+}
+function renderLists() {
+  const fill = (id, values) => { const dl = $(id); dl.replaceChildren(); for (const v of values) { const o = el("option"); o.value = v; dl.append(o); } };
+  fill("labelList", S.labels);
+  fill("charList", [...new Set(all().map((it) => it.character))].sort());
+  fill("setList", [...new Set(all().map((it) => it.set_name))].sort());
+}
+
+/* ── 선택 ── */
+function clearSel() { S.sel.clear(); S.focus = null; S.anchor = null; }
+function clickTile(id, e) {
+  if (e.shiftKey && S.anchor && S.shown.includes(S.anchor)) {
+    const a = S.shown.indexOf(S.anchor), b = S.shown.indexOf(id);
+    if (!(e.ctrlKey || e.metaKey)) S.sel.clear();
+    for (let i = Math.min(a, b); i <= Math.max(a, b); i++) S.sel.add(S.shown[i]);
+  } else if (e.ctrlKey || e.metaKey) { S.sel.has(id) ? S.sel.delete(id) : S.sel.add(id); S.anchor = id; }
+  else { S.sel.clear(); S.sel.add(id); S.anchor = id; }
+  S.focus = id; refreshSel();
+}
+function refreshSel() {
+  for (const id of S.shown) { const t = S.tiles.get(id); if (!t) continue;
+    t.classList.toggle("is-sel", S.sel.has(id)); t.classList.toggle("is-focus", S.focus === id); t.setAttribute("aria-selected", String(S.sel.has(id))); }
+  renderDetail(); renderDock();
+  const t = S.focus && S.tiles.get(S.focus); if (t) t.scrollIntoView({ block: "nearest" });
+}
+function move(dx, dy, extend) {
+  if (!S.shown.length) return;
+  if (!S.focus || !S.shown.includes(S.focus)) { S.focus = S.shown[0]; S.sel = new Set([S.focus]); S.anchor = S.focus; return refreshSel(); }
+  let i = S.shown.indexOf(S.focus), j = i;
+  if (dx) j = Math.max(0, Math.min(S.shown.length - 1, i + dx));
+  else {
+    const cur = S.tiles.get(S.focus).getBoundingClientRect(); let best = null;
+    const range = dy > 0 ? S.shown.slice(i + 1) : S.shown.slice(0, i).reverse(); let rowTop = null;
+    for (const id of range) {
+      const r = S.tiles.get(id).getBoundingClientRect();
+      if (Math.abs(r.top - cur.top) < 4) continue;
+      if (rowTop === null) rowTop = r.top; else if (Math.abs(r.top - rowTop) > 4) break;
+      const dist = Math.abs(r.left - cur.left); if (!best || dist < best[1]) best = [id, dist];
+    }
+    if (best) j = S.shown.indexOf(best[0]);
+  }
+  const id = S.shown[j];
+  if (extend && S.anchor && S.shown.includes(S.anchor)) {
+    const a = S.shown.indexOf(S.anchor); S.sel.clear();
+    for (let k = Math.min(a, j); k <= Math.max(a, j); k++) S.sel.add(S.shown[k]);
+  } else { S.sel = new Set([id]); S.anchor = id; }
+  S.focus = id; refreshSel();
+}
+
+/* ── 동작 ── */
+function toast(text, undo, isError) {
+  const t = $("toast"); $("toastText").textContent = text; t.classList.toggle("err", !!isError);
+  $("toastUndo").style.display = undo ? "" : "none"; S.undo = undo || null; t.classList.add("on");
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove("on"), isError ? 9000 : 6000);
+}
+async function act(path, body, ids, doneText) {
+  if (!ids.length) return;
+  const before = ids.map((id) => { const it = S.items.get(id); return { id, status: it.status, label: it.label, character: it.character, set_name: it.set_name, axes_manual: it.axes_manual }; });
+  const prevShown = S.shown.slice(); const last = Math.max(...ids.map((id) => prevShown.indexOf(id)));
+  try { absorb(await call(path, body)); } catch (err) { return toast(err.message, null, true); }
+  // 처리한 이미지가 보기에서 빠지면 다음 이미지로 넘어간다.
+  const still = new Set(visible().map((it) => it.id));
+  if (!ids.some((id) => still.has(id))) {
+    let next = null;
+    for (let i = last + 1; i < prevShown.length && !next; i++) if (still.has(prevShown[i])) next = prevShown[i];
+    for (let i = last - 1; i >= 0 && !next; i--) if (still.has(prevShown[i])) next = prevShown[i];
+    S.sel = new Set(next ? [next] : []); S.focus = next; S.anchor = next;
+  }
+  render();
+  const t = S.focus && S.tiles.get(S.focus); if (t) t.scrollIntoView({ block: "nearest" });
+  toast(doneText, before);
+}
+const selIds = () => [...S.sel];
+function applyLabel(label) { const ids = selIds(); if (!ids.length) return toast("먼저 이미지를 고르세요."); act("/api/label", { ids, label }, ids, ids.length + "장을 '" + label + "'(으)로 확정했습니다"); }
+function acceptSel() { const ids = selIds().filter((id) => { const it = S.items.get(id); return (it.status === "new" || it.status === "auto") && it.auto_label; }); if (!ids.length) return toast("추천된 표정이 있는 미확정 이미지를 고르세요."); act("/api/accept", { ids }, ids, ids.length + "장을 추천대로 확정했습니다"); }
+function excludeSel() { const ids = selIds(); if (!ids.length) return toast("먼저 이미지를 고르세요."); const value = !ids.every((id) => S.items.get(id).status === "excluded"); act("/api/exclude", { ids, value }, ids, ids.length + (value ? "장을 제외했습니다" : "장의 제외를 풀었습니다")); }
+function resetSel() { const ids = selIds().filter((id) => { const s = S.items.get(id).status; return s === "confirmed" || s === "excluded"; }); if (!ids.length) return toast("확정했거나 제외한 이미지를 고르세요."); act("/api/reset", { ids }, ids, ids.length + "장의 확정을 취소했습니다"); }
+async function addLabel(name) { try { absorb(await call("/api/add_label", { name })); render(); toast("표정 '" + name + "'을(를) 추가했습니다"); } catch (err) { toast(err.message, null, true); } }
+
+$("toastUndo").addEventListener("click", async () => {
+  if (!S.undo) return; const items = S.undo; S.undo = null;
+  try { absorb(await call("/api/restore", { items })); S.sel = new Set(items.map((r) => r.id)); S.focus = items[0].id; S.anchor = S.focus;
+    if (!visible().some((it) => S.sel.has(it.id))) S.view = "all"; render(); toast("되돌렸습니다"); }
+  catch (err) { toast(err.message, null, true); }
+});
+$("btnConfident").addEventListener("click", () => {
+  const ids = all().filter((it) => it.status === "auto" && it.auto_label && !it.needs_review).map((it) => it.id);
+  if (!ids.length) return toast("한꺼번에 확정할 추천이 없습니다.");
+  act("/api/accept", { ids }, ids, "확신 높은 추천 " + ids.length + "장을 확정했습니다");
+});
+$("btnResuggest").addEventListener("click", async () => {
+  try { const data = await call("/api/resuggest"); absorb(data, true); clearSel(); render();
+    toast("확정한 " + data.stats.examples + "장을 본보기로 " + data.stats.classified + "장을 다시 추천했습니다"); }
+  catch (err) { toast(err.message, null, true); }
+});
+let finishArmed = false;
+$("btnFinish").addEventListener("click", async () => {
+  const pending = viewItems("pending").length;
+  if (pending && !finishArmed) {
+    finishArmed = true; $("btnFinish").textContent = "확정 안 한 " + pending + "장을 두고 닫기";
+    toast("아직 확정하지 않은 이미지가 " + pending + "장 있습니다. 확정한 것만 정리됩니다. 그래도 닫으려면 한 번 더 누르세요.");
+    setTimeout(() => { finishArmed = false; $("btnFinish").textContent = "완료하고 닫기"; }, 8000); return;
+  }
+  try { await call("/api/finish"); $("done").classList.add("on"); } catch (err) { toast(err.message, null, true); }
+});
+$("optGroup").addEventListener("change", (e) => { S.group = e.target.checked; renderGrid(); });
+$("optFace").addEventListener("change", (e) => {
+  S.face = e.target.checked;
+  for (const [id, t] of S.tiles) { const it = S.items.get(id); if (it) t.querySelector("img").src = thumbUrl(it); }
+});
+$("optSize").addEventListener("input", (e) => document.documentElement.style.setProperty("--tile", e.target.value + "px"));
+
+function openOver(id) { $("overImg").src = "/full/" + id + "?t=" + encodeURIComponent(TOKEN); $("over").classList.add("on"); }
+function closeOver() { $("over").classList.remove("on"); }
+$("over").addEventListener("click", closeOver);
+
+document.addEventListener("keydown", (e) => {
+  const tag = (e.target.tagName || "").toLowerCase();
+  if (tag === "input" || tag === "select" || tag === "textarea") return;
+  if ($("over").classList.contains("on")) { if (e.key === "Escape" || e.key === " ") { e.preventDefault(); closeOver(); } return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); S.sel = new Set(S.shown); S.focus = S.shown[0] || null; S.anchor = S.focus; return refreshSel(); }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key;
+  if (k === "ArrowRight") { e.preventDefault(); move(1, 0, e.shiftKey); }
+  else if (k === "ArrowLeft") { e.preventDefault(); move(-1, 0, e.shiftKey); }
+  else if (k === "ArrowDown") { e.preventDefault(); move(0, 1, e.shiftKey); }
+  else if (k === "ArrowUp") { e.preventDefault(); move(0, -1, e.shiftKey); }
+  else if (k === "Enter") { e.preventDefault(); acceptSel(); }
+  else if (k === "x" || k === "X" || k === "Delete") { e.preventDefault(); excludeSel(); }
+  else if (k === "u" || k === "U") { e.preventDefault(); resetSel(); }
+  else if (k === " ") { e.preventDefault(); if (S.focus) openOver(S.focus); }
+  else if (k === "/") { e.preventDefault(); const i = $("newLabel"); if (i) i.focus(); }
+  else if (k === "Escape") { clearSel(); refreshSel(); }
+  else { const i = KEYS.indexOf(k); if (i >= 0 && S.labels[i]) { e.preventDefault(); applyLabel(S.labels[i]); } }
+});
+
+load().catch((err) => toast(err.message, null, true));
+</script>
+</body>
+</html>
