@@ -13,8 +13,13 @@ from pathlib import Path
 
 
 def _ensure_streams() -> None:
-    """콘솔 없이(pythonw) 돌 때는 출력이 갈 곳이 없으므로 기록 파일로 보낸다."""
-    if sys.stdout is not None and sys.stderr is not None:
+    """콘솔 없이(pythonw) 돌 때는 출력을 볼 사람이 없으므로 기록 파일로 보낸다.
+
+    다른 프로그램(PeroPix, 설치 도우미)이 출력을 버리도록 하고 띄웠을 때도 마찬가지다. 그대로 두면 기록이
+    남지 않고, 한글판이 아닌 Windows 에서는 한글을 쓰다 앱이 꺼진다.
+    """
+    windowless = Path(sys.executable).stem.lower() == "pythonw"
+    if sys.stdout is not None and sys.stderr is not None and not windowless:
         return
     from ..tagger import model_home
     path = model_home() / "app.log"
@@ -26,9 +31,9 @@ def _ensure_streams() -> None:
     except OSError:
         fh = open(os.devnull, "w", encoding="utf-8")
     fh.write(f"\n── {time.strftime('%Y-%m-%d %H:%M:%S')} 시작 ──\n")
-    if sys.stdout is None:
+    if windowless or sys.stdout is None:
         sys.stdout = fh
-    if sys.stderr is None:
+    if windowless or sys.stderr is None:
         sys.stderr = fh
 
 

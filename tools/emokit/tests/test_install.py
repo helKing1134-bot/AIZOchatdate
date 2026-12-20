@@ -7,7 +7,9 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
+import os
 import subprocess
 import sys
 import textwrap
@@ -62,10 +64,27 @@ def test_app_reloads_its_own_source_when_an_old_copy_shadows_it(tmp_path):
         assert fresh.use_own_source() is None             # 두 번째는 할 일이 없음
         print("OK", again.__version__)
     """)
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=str(tmp_path))
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=str(tmp_path),
+                         encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"})   # 한글판이 아닌 Windows 에서도
     assert out.returncode == 0, out.stdout + out.stderr
     assert "OK" in out.stdout
     assert "예전 emokit" in out.stdout
+
+
+def test_windowless_run_always_writes_the_log(tmp_path, monkeypatch):
+    """PeroPix 버튼처럼 출력을 버리도록 하고 pythonw 로 띄워도, 한글을 쓸 수 있고 app.log 에 남는다."""
+    import emokit.app as app
+    monkeypatch.setenv("EMOKIT_HOME", str(tmp_path / "home"))
+    for name in ("stdout", "stderr"):
+        monkeypatch.setattr(sys, name, io.TextIOWrapper(io.BytesIO(), encoding="cp1252"))     # 영어판 Windows
+    before = sys.stdout
+    app._ensure_streams()
+    assert sys.stdout is before                       # 콘솔이 있는 python.exe 는 그대로
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "pythonw.exe"))
+    app._ensure_streams()
+    print("한글 출력")
+    sys.stdout.close()
+    assert "한글 출력" in (tmp_path / "home" / "app.log").read_text(encoding="utf-8")
 
 
 def test_app_does_nothing_without_an_old_copy():
