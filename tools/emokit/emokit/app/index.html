@@ -176,6 +176,27 @@ body.in-review .toast { bottom: 150px; }   /* 검수 화면의 표정 자판을 
 .lab .name { font-weight: 600; }
 .lab .counts { font-size: 12.5px; color: var(--dim); }
 .lab .rulesum { font-size: 12.5px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lab2 { display: grid; grid-template-columns: 28px 22px 44px minmax(0, 1fr) auto; gap: 10px 12px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line2); }
+.lab2:last-child { border-bottom: 0; }
+.lab2.dim .name { color: var(--dim); }
+.lab2.colhead { padding-top: 7px; padding-bottom: 7px; font-size: 12px; color: var(--dim); background: #ffffff06; }
+.lab2 .main { display: grid; gap: 6px; min-width: 0; }
+.lab2 .name { font-weight: 700; font-size: 15px; }
+.lab2 .counts { font-size: 12.5px; color: var(--dim); }
+.lab2 .rulesum { font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lab2 .desc { width: 100%; max-width: 640px; padding: 5px 9px; font-size: 13px; }
+.lab2 .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.lab2 .editor { grid-column: 1 / -1; }
+.updown { display: grid; gap: 2px; }
+.arrow { background: none; border: 1px solid var(--line2); border-radius: 4px; color: var(--dim); font-size: 9px; line-height: 1; padding: 3px 0; width: 24px; }
+.arrow:hover:not(:disabled) { color: var(--ink); border-color: var(--dim); }
+.keyhint { font: 700 11px/1 inherit; min-width: 20px; text-align: center; padding: 4px 0; border-radius: 4px; background: var(--ink); color: #1c1d20; }
+.keyhint:empty { background: none; }
+.segs { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg { background: none; border: 0; padding: 3px 10px; font-size: 12.5px; color: var(--dim); }
+.seg + .seg { border-left: 1px solid var(--line); }
+.seg.on { background: var(--ink); color: #1c1d20; font-weight: 600; }
+.seg:hover:not(.on):not(:disabled) { color: var(--ink); }
 .editor { grid-column: 1 / -1; background: var(--well); border-radius: 8px; padding: 14px 16px; }
 .wrow { display: grid; grid-template-columns: minmax(0, 1fr) 90px 34px; gap: 6px; margin-bottom: 5px; }
 .wcols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
@@ -197,6 +218,8 @@ body.in-review .toast { bottom: 150px; }   /* 검수 화면의 표정 자판을 
   .nav { display: flex; flex-wrap: wrap; } .nav button { width: auto; } .nav hr, .rail-foot { display: none; }
   .page { padding: 18px 16px 40px; }
   .lab { grid-template-columns: 44px minmax(0, 1fr); }
+  .lab2 { grid-template-columns: 28px 22px 44px minmax(0, 1fr); }
+  .lab2 .acts { grid-column: 1 / -1; justify-content: flex-start; }
 }
 @media (prefers-reduced-motion: reduce) { .meter.wait i { animation: none; width: 100%; } .meter i, .drop { transition: none; } }
 </style>
@@ -663,7 +686,7 @@ RENDER.build = async (page) => {
     const t = h("table", null, h("thead", null, h("tr", null, ["번호", "표정", "캐릭터 / 세트", "정리본 파일", "호스팅 파일", ""].map((x) => h("th", null, x)))));
     const body = h("tbody");
     for (const e of plan.entries) body.append(h("tr", null,
-      h("td", null, cap(e.code, e.new ? "new" : "")), h("td", null, e.label, e.variant ? h("span", { class: "hint" }, ` (변형 ${e.variant + 1})`) : null, e.auto ? h("span", { class: "tag" }, "추천") : null),
+      h("td", null, cap(e.code, e.new ? "new" : "")), h("td", null, e.label, e.variant ? h("span", { class: "hint" }, ` (변형 ${e.variant + 1})`) : null, e.kind === "scene" ? h("span", { class: "tag" }, "장면") : null, e.auto ? h("span", { class: "tag" }, "추천") : null),
       h("td", null, e.character + " / " + e.set), h("td", { class: "hint" }, e.library), h("td", { class: "num" }, e.hosting),
       h("td", { class: "hint" }, e.new ? "새 번호" : e.write ? "다시 씀" : "그대로")));
     t.append(body);
@@ -692,26 +715,89 @@ RENDER.build = async (page) => {
 RENDER.labels = async (page) => {
   const data = await get("api/labels");
   const dl = $("vocab"); dl.replaceChildren(...data.vocab.map((t) => h("option", { value: t })));
-  add(page, 
+  const shown = data.labels.filter((l) => !l.hidden), hidden = data.labels.filter((l) => l.hidden);
+  const unused = shown.filter((l) => !l.confirmed && l.code == null);
+
+  // 바꾼 뒤 추천에 반영 (종류·숨김은 추천을 바꾸므로 자동으로 다시 계산)
+  const resuggest = () => { if (!busy()) startJob("relabel", {}, () => show("labels")); else show("labels"); };
+  const saveMeta = async (name, patch, after) => {
+    try {
+      const r = await post("api/labels/meta", { name, ...patch });
+      for (const n of r.notes || []) toast(n);
+      if (after) after(); else show("labels");
+    } catch (err) { fail(err); }
+  };
+  const saveOrder = async (names) => { try { await post("api/labels/order", { names }); show("labels"); } catch (err) { fail(err); } };
+  const move = (name, step) => {
+    const order = shown.map((l) => l.name);
+    const i = order.indexOf(name), j = i + step;
+    if (j < 0 || j >= order.length) return;
+    [order[i], order[j]] = [order[j], order[i]];
+    saveOrder([...order, ...hidden.map((l) => l.name)]);
+  };
+  const sortByCode = () => {
+    const numbered = shown.filter((l) => l.code != null).sort((a, b) => a.code - b.code);
+    const rest = shown.filter((l) => l.code == null);
+    saveOrder([...numbered, ...rest, ...hidden].map((l) => l.name));
+  };
+
+  add(page,
     h("div", { class: "head" }, h("div", { class: "grow" }, h("h1", null, "표정 이름과 규칙"),
-      h("p", null, "표정마다, 모델이 그림에서 읽은 특징과 프롬프트 낱말로 점수를 매기는 규칙이 있습니다.")),
+      h("p", null, "이 프로젝트에서 쓰는 표정만 남기고, 표정마다 종류(감정 표정 / 장면 컷)와 쓰는 때를 적어 둡니다.")),
       jobButton("추천 다시 계산", "relabel", {}, async () => { toast("확정하지 않은 이미지의 추천을 다시 계산했습니다."); show("labels"); })),
+    h("div", { class: "block" },
+      h("div", { class: "row" },
+        h("button", { class: "btn " + (unused.length ? "main" : ""), type: "button", "data-job": "labels", "data-off": unused.length ? "0" : "1",
+          title: "확정한 이미지도, 매긴 번호도 없는 표정을 숨깁니다",
+          onclick: async () => {
+            try { const r = await post("api/labels/hide_unused"); for (const n of r.notes || []) toast(n);
+              toast(`안 쓰는 표정 ${r.hidden_now.length}개를 숨겼습니다. 추천을 다시 계산합니다.`); resuggest(); } catch (err) { fail(err); }
+          } }, unused.length ? `안 쓰는 표정 ${unused.length}개 숨기기` : "숨길 안 쓰는 표정 없음"),
+        h("button", { class: "btn", type: "button", "data-job": "labels", onclick: sortByCode, title: "번호가 있는 표정을 번호 순서로 맨 앞에 둡니다" }, "번호 순서로 정렬")),
+      h("p", { class: "hint", style: "margin:10px 0 0" },
+        "숨긴 표정은 추천 후보와 검수 화면의 표정 자판에서 빠집니다. 이미 매긴 번호와 확정한 이미지는 그대로입니다. ",
+        "검수 화면의 숫자 키 1~0 은 아래 목록의 위에서부터 10개에 붙습니다.")),
   );
-  const list = h("div", { class: "tablewrap" });
+
+  const list = h("div", { class: "tablewrap", style: "margin-top:14px" });
   const summary = (rule) => {
-    if (!rule) return h("span", { class: "hint" }, "규칙 없음: 확정한 이미지와 비슷한 그림에만 추천됩니다");
+    if (!rule) return "규칙 없음: 확정한 이미지와 비슷한 그림에만 추천됩니다";
     const top = Object.entries(rule.any).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([t]) => t);
     const words = Object.keys(rule.words || {});
-    return [top.length ? top.join(", ") : "특징 없음", words.length ? "  |  낱말: " + words.join(", ") : ""].join("");
+    return [top.length ? "특징: " + top.join(", ") : "", words.length ? "낱말: " + words.join(", ") : ""].filter(Boolean).join("  |  ");
   };
-  for (const lab of data.labels) {
-    const row = h("div", { class: "lab" });
+  if (shown.length) list.append(h("div", { class: "lab2 colhead" },
+    h("span", { title: "순서 바꾸기" }, "순서"), h("span", { title: "검수 화면에서 누르는 숫자 키" }, "키"),
+    h("span", { title: "프롬프트에 쓰는 번호 (한 번 매기면 바뀌지 않음)" }, "번호"), h("span", null, "표정, 종류, 쓰는 때"), h("span")));
+  shown.forEach((lab, idx) => {
+    const row = h("div", { class: "lab2" });
+    const kindBtn = (value, text) => h("button", { type: "button", class: "seg" + (lab.kind === value ? " on" : ""), "data-job": "labels",
+      "aria-pressed": lab.kind === value ? "true" : "false",
+      onclick: () => lab.kind === value ? null : saveMeta(lab.name, { kind: value }, () => { toast(`'${lab.name}' 을 ${text}(으)로 바꿨습니다. 추천을 다시 계산합니다.`); resuggest(); }) }, text);
+    const desc = h("input", { type: "text", value: lab.description, maxLength: 200, "data-job": "labels", class: "desc",
+      placeholder: lab.kind === "scene" ? "어떤 장면일 때 쓰는 컷인지 (예: 손이 닿거나 끌어안을 때)" : "언제 쓰는 표정인지 (예: 긴장이 풀렸을 때)",
+      "aria-label": lab.name + " 설명" });
+    const saveDesc = () => { if (desc.value.trim() !== lab.description) saveMeta(lab.name, { description: desc.value }, () => { lab.description = desc.value.trim(); toast(`'${lab.name}' 설명을 저장했습니다. 다음에 정리할 때 프롬프트 문구에 들어갑니다.`); }); };
+    desc.addEventListener("change", saveDesc);
+    desc.addEventListener("keydown", (e) => { if (e.key === "Enter") desc.blur(); });
     const edit = h("button", { class: "btn small", type: "button" }, lab.rule ? "규칙 고치기" : "규칙 만들기");
     const ren = h("button", { class: "btn small", type: "button", "data-job": "rename_label" }, "이름 바꾸기");
-    row.append(cap(lab.code),
-      h("div", null, h("div", { class: "name" }, lab.name), h("div", { class: "counts num" }, `확정 ${lab.confirmed}  추천 ${lab.suggested}`, lab.fallback ? "  (기본값)" : "")),
-      h("div", { class: "rulesum", title: summary(lab.rule) }, summary(lab.rule)),
-      h("div", { class: "row" }, edit, ren));
+    const hide = h("button", { class: "btn small", type: "button", "data-job": "labels",
+      title: lab.confirmed ? "확정한 이미지는 그대로 두고, 앞으로의 추천과 표정 자판에서만 뺍니다" : "추천과 표정 자판에서 뺍니다" }, "숨기기");
+    hide.addEventListener("click", () => saveMeta(lab.name, { hidden: true }, () => { toast(`'${lab.name}' 을 숨겼습니다. 추천을 다시 계산합니다.`); resuggest(); }));
+    row.append(
+      h("div", { class: "updown" },
+        h("button", { type: "button", class: "arrow", title: "위로", "aria-label": lab.name + " 위로", disabled: idx === 0, "data-job": "labels", onclick: () => move(lab.name, -1) }, "▲"),
+        h("button", { type: "button", class: "arrow", title: "아래로", "aria-label": lab.name + " 아래로", disabled: idx === shown.length - 1, "data-job": "labels", onclick: () => move(lab.name, 1) }, "▼")),
+      h("span", { class: "keyhint", title: lab.key ? "검수 화면에서 이 숫자 키로 붙입니다" : "숫자 키는 위의 10개에만 붙습니다" }, lab.key || ""),
+      cap(lab.code),
+      h("div", { class: "main" },
+        h("div", { class: "row", style: "gap:10px" }, h("span", { class: "name" }, lab.name),
+          h("span", { class: "segs", role: "group", "aria-label": lab.name + " 종류" }, kindBtn("emotion", "감정 표정"), kindBtn("scene", "장면 컷")),
+          h("span", { class: "counts num" }, `확정 ${lab.confirmed}  추천 ${lab.suggested}`, lab.fallback ? "  (뚜렷하지 않을 때 붙이는 표정)" : "")),
+        desc,
+        h("div", { class: "rulesum", title: summary(lab.rule) }, summary(lab.rule))),
+      h("div", { class: "acts" }, edit, ren, hide));
     edit.addEventListener("click", () => toggleEditor(row, lab));
     ren.addEventListener("click", async () => {
       const input = h("input", { type: "text", value: lab.name, "aria-label": "새 이름", style: "width:100%" });
@@ -721,13 +807,29 @@ RENDER.labels = async (page) => {
       if (ok) startJob("rename_label", { old: lab.name, new: input.value }, () => show("labels"));
     });
     list.append(row);
-  }
+  });
+  if (!shown.length) list.append(h("div", { class: "lab2" }, h("span", { class: "hint" }, "보이는 표정이 없습니다. 아래 '숨긴 표정'에서 다시 보이게 하거나 새 표정을 추가하세요.")));
+
   const newName = h("input", { type: "text", placeholder: "새 표정 이름", "aria-label": "새 표정 이름" });
   add(page, list,
-    h("div", { class: "row", style: "margin-top:12px" }, newName, h("button", { class: "btn", type: "button", onclick: async () => {
+    h("div", { class: "row", style: "margin-top:12px" }, newName, h("button", { class: "btn", type: "button", "data-job": "labels", onclick: async () => {
       const name = newName.value.trim(); if (!name) return toast("새 표정 이름을 적어 주세요.", true);
-      try { await post("api/labels/rule", { name, any: {}, not: {}, words: {} }); toast("'" + name + "' 표정을 추가했습니다. 규칙을 채우면 추천에 쓰입니다."); show("labels"); } catch (err) { fail(err); }
-    } }, "표정 추가")),
+      try { await post("api/labels/rule", { name, any: {}, not: {}, words: {} }); toast("'" + name + "' 표정을 추가했습니다. 종류와 설명을 적어 두세요."); show("labels"); } catch (err) { fail(err); }
+    } }, "표정 추가")));
+
+  if (hidden.length) {
+    const hlist = h("div", { class: "tablewrap" });
+    for (const lab of hidden) hlist.append(h("div", { class: "lab2 dim" },
+      h("span"), h("span"), cap(lab.code),
+      h("div", { class: "main" }, h("div", { class: "row", style: "gap:10px" }, h("span", { class: "name" }, lab.name),
+        h("span", { class: "counts num" }, `확정 ${lab.confirmed}`, lab.kind === "scene" ? "  장면 컷" : ""),
+        lab.confirmed ? h("span", { class: "hint" }, "숨겼지만 확정한 이미지가 있습니다 (정리에는 그대로 들어갑니다)") : null)),
+      h("div", { class: "acts" }, h("button", { class: "btn small", type: "button", "data-job": "labels",
+        onclick: () => saveMeta(lab.name, { hidden: false }, () => { toast(`'${lab.name}' 을 다시 보이게 했습니다. 추천을 다시 계산합니다.`); resuggest(); }) }, "다시 보이기"))));
+    add(page, h("details", { style: "margin-top:20px" }, h("summary", { style: "cursor:pointer;font-weight:600" }, `숨긴 표정 ${hidden.length}개`), hlist));
+  }
+
+  add(page,
     h("h2", null, "이미 이름을 붙여 둔 파일"),
     h("p", { class: "say" }, "파일 이름이 표정 이름인 이미지(웃음.png, 웃음2.png)를 그 표정으로 확정합니다. 이미 확정했거나 제외한 이미지는 건드리지 않습니다."),
     (() => { const all = h("input", { type: "checkbox" });
@@ -741,27 +843,28 @@ RENDER.labels = async (page) => {
     const col = (title, hint, values, key) => {
       const box = h("div", null, h("h3", null, title), h("p", { class: "hint", style: "margin:0 0 8px" }, hint));
       const rows = h("div");
-      const add = (tag, w) => {
+      const addRow = (tag, w) => {
         const r = h("div", { class: "wrow" },
           h("input", { type: "text", value: tag || "", list: key === "words" ? null : "vocab", placeholder: key === "words" ? "낱말" : "태그", "aria-label": title + " 이름" }),
           h("input", { type: "number", value: w == null ? 0.8 : w, min: 0, max: 1, step: 0.05, "aria-label": "가중치" }),
           h("button", { class: "btn small", type: "button", title: "빼기", onclick: () => r.remove() }, "×"));
         rows.append(r);
       };
-      for (const [t, w] of Object.entries(values)) add(t, w);
-      box.append(rows, h("button", { class: "btn small", type: "button", onclick: () => add("", 0.8) }, "줄 추가"));
+      for (const [t, w] of Object.entries(values)) addRow(t, w);
+      box.append(rows, h("button", { class: "btn small", type: "button", onclick: () => addRow("", 0.8) }, "줄 추가"));
       box.collect = () => { const o = {}; rows.querySelectorAll(".wrow").forEach((r) => { const [t, w] = r.querySelectorAll("input"); if (t.value.trim()) o[t.value.trim()] = parseFloat(w.value); }); return o; };
       return box;
     };
-    const a = col("특징 (any)", "그림에서 이 특징이 강할수록 점수가 오릅니다.", rule.any, "any");
+    const scene = lab.kind === "scene";
+    const a = col("특징 (any)", scene ? "그림 전체에서 이 장면 태그(hug, kiss, holding_hands …)가 강할수록 점수가 오릅니다." : "그림에서 이 특징이 강할수록 점수가 오릅니다.", rule.any, "any");
     const n = col("빼는 특징 (not)", "이 특징이 강할수록 점수가 깎입니다.", rule.not, "not");
-    const w = col("프롬프트 낱말 (words)", "생성 프롬프트에 이 낱말(비슷한 말 포함)이 있으면 점수가 오릅니다.", rule.words || {}, "words");
+    const w = col("프롬프트 낱말 (words)", scene ? "장면 컷은 이 칸이 가장 잘 맞습니다. 이 장면을 그릴 때 프롬프트에 쓰는 말을 적으세요." : "생성 프롬프트에 이 낱말(비슷한 말 포함)이 있으면 점수가 오릅니다.", rule.words || {}, "words");
     const save = async () => {
       try { await post("api/labels/rule", { name: lab.name, any: a.collect(), not: n.collect(), words: w.collect() });
         toast("'" + lab.name + "' 규칙을 저장했습니다. '추천 다시 계산'을 누르면 반영됩니다."); show("labels"); } catch (err) { fail(err); }
     };
     const remove = async () => {
-      if (!await confirmBox("'" + lab.name + "' 규칙 지우기", "설정 파일에서 이 표정의 규칙만 지웁니다. 이미 확정한 이미지와 번호는 그대로입니다.", "규칙 지우기", true)) return;
+      if (!await confirmBox("'" + lab.name + "' 규칙 지우기", "이 표정의 특징·낱말 규칙만 지웁니다. 종류, 설명, 이미 확정한 이미지와 번호는 그대로입니다.", "규칙 지우기", true)) return;
       try { await post("api/labels/remove_rule", { name: lab.name }); toast("규칙을 지웠습니다."); show("labels"); } catch (err) { fail(err); }
     };
     row.append(h("div", { class: "editor" }, h("div", { class: "wcols" }, a, n, w),

@@ -261,7 +261,14 @@ def set_value(text: str, section: str, key: str, value: Any) -> str:
 
 # ── 표정 규칙 블록 ────────────────────────────────────────────────
 def label_block(rule: LabelRule) -> str:
-    lines = [f"[labels.{quote(rule.name)}]\n", f"any = {literal(rule.any)}\n", f"not = {literal(rule.not_)}\n"]
+    lines = [f"[labels.{quote(rule.name)}]\n"]
+    if rule.kind != "emotion":
+        lines.append(f"kind = {quote(rule.kind)}\n")
+    if rule.description:
+        lines.append(f"description = {quote(rule.description)}\n")
+    if rule.hidden:
+        lines.append("hidden = true\n")
+    lines += [f"any = {literal(rule.any)}\n", f"not = {literal(rule.not_)}\n"]
     if rule.words:
         lines.append(f"words = {literal(rule.words)}\n")
     return "".join(lines)
@@ -295,6 +302,54 @@ def remove_label_rule(text: str, name: str) -> str:
         stop += 1
     del lines[start:stop]
     return "".join(lines)
+
+
+def _label_blocks(lines: list[str]) -> list[tuple[str, int, int]]:
+    """[labels."이름"] 블록들: (이름, 머리줄 번호, 내용 끝 다음 번호)."""
+    out = []
+    for path, start, end in _sections(lines):
+        if path is not None and len(path) == 2 and path[0] == "labels":
+            out.append((path[1], start, _content_end(lines, start, end)))
+    return out
+
+
+def reorder_labels(text: str, order: list[str], rules: dict[str, LabelRule]) -> str:
+    """표정 블록을 order 순서로 다시 늘어놓는다.
+
+    - 이미 있는 블록은 글자 그대로 옮긴다(블록 안의 주석도 지킴).
+    - 블록이 없는 표정(검수 화면에서 새로 만든 표정)은 rules 로 새 블록을 만든다.
+    - order 에 없는 기존 블록은 맨 뒤에 원래 순서대로 둔다.
+    - 표정 블록이 아닌 내용(다른 표, 주석)은 건드리지 않는다.
+    """
+    lines = text.splitlines(keepends=True)
+    if lines and not lines[-1].endswith(("\n", "\r")):
+        lines[-1] += "\n"
+    blocks = _label_blocks(lines)
+    existing: dict[str, str] = {}
+    drop: set[int] = set()
+    for name, start, stop in blocks:
+        existing[name] = "".join(lines[start:stop])
+        stop2 = stop
+        while stop2 < len(lines) and lines[stop2].strip() == "":   # 블록 사이의 빈 줄도 함께 걷어 낸다
+            stop2 += 1
+        drop.update(range(start, stop2))
+    first = blocks[0][1] if blocks else len(lines)
+    kept = [line for i, line in enumerate(lines) if i not in drop]
+    insert_at = sum(1 for i in range(min(first, len(lines))) if i not in drop)
+    names = list(dict.fromkeys(order)) + [n for n, _, _ in blocks if n not in order]
+    chunks = []
+    for name in names:
+        if name in existing:
+            chunks.append(existing[name].rstrip("\n") + "\n")
+        elif name in rules:
+            chunks.append(label_block(rules[name]))
+    body = "\n".join(chunks)
+    if insert_at > 0 and kept[insert_at - 1].strip() != "":
+        body = "\n" + body
+    if insert_at < len(kept):
+        body += "\n"
+    kept[insert_at:insert_at] = [body]
+    return "".join(kept)
 
 
 def parse_weights(raw: Any, where: str) -> dict[str, float]:

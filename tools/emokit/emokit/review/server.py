@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlparse
 
 from PIL import Image
 
-from ..classify import PromptContext, all_labels, needs_review, relabel
+from ..classify import PromptContext, all_labels, needs_review, relabel, visible_labels
 from ..config import Config
 from ..naming import normalize_label, sanitize_component
 from ..scan import source_path
@@ -80,14 +80,24 @@ class ReviewApp:
             ctx = PromptContext(self.state)
             return {
                 "project": self.cfg.name,
-                "labels": all_labels(self.cfg, self.state),
+                **self.label_lists(),
                 "items": [self.item_json(i, ctx) for i in items],
             }
+
+    def label_lists(self) -> dict[str, Any]:
+        """labels = 모든 표정(묶음 순서·거르기용), dock = 표정 자판에 놓을 표정(숨긴 것 뺌, 숫자 키 순서),
+        label_info = 표정마다 종류(감정/장면)와 설명."""
+        names = all_labels(self.cfg, self.state)
+        return {
+            "labels": names,
+            "dock": visible_labels(self.cfg, self.state),
+            "label_info": {n: {"kind": self.cfg.label_kind(n), "description": self.cfg.label_description(n)} for n in names},
+        }
 
     def _changed(self, items: list[Item]) -> dict[str, Any]:
         self.state.save()
         ctx = PromptContext(self.state) if any(i.prompt_tags for i in items) else None
-        return {"items": [self.item_json(i, ctx) for i in items], "labels": all_labels(self.cfg, self.state)}
+        return {"items": [self.item_json(i, ctx) for i in items], **self.label_lists()}
 
     def _pick(self, body: dict[str, Any]) -> list[Item]:
         ids = body.get("ids")

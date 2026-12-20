@@ -32,6 +32,38 @@ def _ensure_streams() -> None:
         sys.stderr = fh
 
 
+def _same_dir(a: Path, b: Path) -> bool:
+    return os.path.normcase(str(a.resolve())) == os.path.normcase(str(b.resolve()))
+
+
+def use_own_source():
+    """다른 곳에 설치된 예전 emokit 이 이 폴더보다 먼저 읽히면, 이 폴더의 코드로 다시 불러온다.
+
+    예: 옛 판이 관리자 권한 폴더(C:\\Program Files\\Python\\...)에 복사 설치돼 있고, 새 판은 pip 이
+    사용자 폴더에 '바로 반영' 방식으로 설치한 경우. 옛 판을 지우지 못하면 `emokit` 은 옛 판에서,
+    옛 판에 없는 `emokit.app` 만 새 판에서 읽혀 둘이 섞이고, 앱이 켜지자마자 꺼진다.
+    바로잡았으면 새로 불러온 `emokit.app` 모듈을, 그럴 필요가 없으면 None 을 돌려준다.
+    """
+    import importlib
+
+    import emokit
+
+    own_pkg = Path(__file__).resolve().parent.parent          # 이 앱이 들어 있는 emokit 폴더
+    loaded_file = getattr(emokit, "__file__", None)
+    if loaded_file and _same_dir(Path(loaded_file).parent, own_pkg):
+        return None
+    if getattr(sys, "_emokit_source_fixed", False):     # 한 번 바로잡았는데도 그대로면 멈춘다
+        raise RuntimeError(f"이 폴더의 emokit 을 불러오지 못했습니다: {own_pkg} (읽힌 곳: {loaded_file})")
+    print(f"다른 곳에 설치된 예전 emokit 이 먼저 읽혀서 이 폴더의 코드로 다시 불러옵니다.\n"
+          f"  예전 판: {Path(loaded_file).parent if loaded_file else '?'}\n  이 폴더: {own_pkg}", flush=True)
+    sys._emokit_source_fixed = True
+    sys.path.insert(0, str(own_pkg.parent))
+    for name in [m for m in list(sys.modules) if m == "emokit" or m.startswith("emokit.")]:
+        sys.modules.pop(name, None)
+    importlib.invalidate_caches()
+    return importlib.import_module("emokit.app")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="emokit-app", description="emokit 앱 창을 엽니다.")
     p.add_argument("project", nargs="?", help="열 프로젝트 폴더 (기본: 마지막에 연 프로젝트)")
@@ -46,6 +78,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     _ensure_streams()
+    fresh = use_own_source()
+    if fresh is not None:
+        return fresh.main(argv)
     from .. import __version__
     from ..review.server import ApiError
     from . import desktop

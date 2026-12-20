@@ -1,10 +1,14 @@
 """태그 → 표정 이름 판별.
 
-근거는 세 가지다.
+근거는 네 가지다.
   1. 규칙 점수: 설정의 [labels] 규칙에, 그림에서 읽은 태그와 생성 프롬프트의 태그를 넣어 계산한다.
   2. 그림이 비슷한 본보기: 확정한 이미지와 표정 태그 분포가 비슷하면 같은 표정을 추천한다.
   3. 프롬프트가 비슷한 본보기: 확정한 이미지와 '그 그림만의 프롬프트 태그'가 비슷하면 같은 표정을 추천한다.
      프롬프트는 세트가 달라도 같은 말을 다시 쓰는 경우가 많아서, 한 세트만 확정해도 다른 세트로 퍼진다.
+  4. 장면이 비슷한 본보기: 장면 컷(kind = "scene")으로 확정한 이미지와 전체 그림의 장면 태그(얼굴 표정 태그를 뺀 것)가
+     비슷하면 그 장면 컷을 추천한다. 장면 컷은 얼굴 표정이 아니라 무엇을 하는 그림인지가 중요하기 때문이다.
+
+숨긴 표정(hidden = true)은 어느 근거로도 추천하지 않는다.
 
 프롬프트의 태그 가운데 그 세트의 그림 대부분에 들어 있는 것(캐릭터 생김새, 화풍 등)은 표정을 가리지 못한다.
 그래서 세트 안에서 얼마나 흔한지(df)를 세어, 흔한 태그일수록 근거로 덜 쓴다.
@@ -33,6 +37,11 @@ WORD_PROMPT = 0.70        # 규칙의 낱말이 프롬프트 태그 안에 들�
 DESIGN_DISCOUNT = 0.7     # 프롬프트에 늘 적혀 있는 생김새 태그를, 그림에서 읽은 값에서 깎는 정도
 NEGATED_DISCOUNT = 0.3    # 프롬프트가 'no_blush' 처럼 부정한 태그를 그림에서 읽었을 때 남기는 비율
 PROMPT_MATCH_MIN = 0.35   # 프롬프트 유사도가 이보다 낮으면 본보기로 치지 않는다
+SCENE_FACE_DISCOUNT = 0.6 # 장면 컷 규칙에서, 얼굴을 우선해 읽은 표정 태그를 전체 그림 수준으로 낮춰 믿는 정도
+SCENE_MATCH_MIN = 0.5     # 장면 유사도(세트 평균을 뺀 코사인)가 이보다 낮으면 본보기로 치지 않는다
+SCENE_WEIGHT = 0.85       # 장면 유사도를 점수로 바꿀 때 곱하는 값
+SCENE_DOMINANT = 0.6      # 장면 컷 점수가 이 이상이면, 그 그림의 얼굴 표정은 장면의 일부로 보고
+EMOTION_UNDER_SCENE = 0.6 #   감정 표정 점수를 이만큼으로 낮춘다 (장면 컷에도 늘 얼굴 표정이 있기 때문)
 NEGATIONS = ("no_", "without_", "not_")
 
 _SPLIT = re.compile(r"[_\-\s]+")
@@ -161,19 +170,31 @@ class Evidence:
             self.exact[key] = max(self.exact.get(key, 0.0), strength)
             self.phrases.append((tokens_of(tag), strength))
 
-    def get(self, tag: str, default: float = 0.0) -> float:
+    def seen(self, tag: str) -> float:
+        """그림에서 읽은 세기 (세트에 늘 적힌 생김새 태그와 프롬프트가 부정한 태그는 깎음)."""
         key = canon(tag)
         seen = self.tags.get(tag, 0.0)
         if seen:
             seen *= 1.0 - DESIGN_DISCOUNT * self._df(key)
             if key in self.negated:
                 seen *= NEGATED_DISCOUNT
+        return seen
+
+    def said(self, tag: str) -> float:
+        """생성 프롬프트에 적힌 정도."""
+        key = canon(tag)
         said = EXACT_PROMPT * self.exact.get(key, 0.0)
         if not said and self.phrases:
             want = tokens_of(tag)
             if _wordlike(want):
                 said = max((WORD_PROMPT * s for toks, s in self.phrases if want <= toks), default=0.0)
-        return max(seen, said, default)
+        return said
+
+    def get(self, tag: str, default: float = 0.0) -> float:
+        return max(self.seen(tag), self.said(tag), default)
+
+    def scene(self) -> "SceneEvidence":
+        return SceneEvidence(self)
 
     def word(self, word: str) -> float:
         """규칙의 words 에 적힌 낱말이 프롬프트에 얼마나 뚜렷이 있는가. 비슷한 말(가족)도 찾는다."""
@@ -181,6 +202,22 @@ class Evidence:
         if not want or not self.phrases:
             return 0.0
         return max((LISTED_WORD * s for toks, s in self.phrases if want <= {family_of(t) for t in toks}), default=0.0)
+
+
+class SceneEvidence:
+    """장면 컷 규칙에 주는 근거. 얼굴을 우선해 읽은 표정 태그는 전체 그림 수준으로 낮춰 믿고, 나머지는 같다."""
+
+    def __init__(self, base: Evidence):
+        self.base = base
+
+    def get(self, tag: str, default: float = 0.0) -> float:
+        seen = self.base.seen(tag)
+        if tag in EXPRESSION_TAGS:
+            seen *= SCENE_FACE_DISCOUNT
+        return max(seen, self.base.said(tag), default)
+
+    def word(self, word: str) -> float:
+        return self.base.word(word)
 
 
 def rule_score(rule: LabelRule, tags) -> float:
@@ -199,7 +236,10 @@ def rule_score(rule: LabelRule, tags) -> float:
 
 
 def rule_scores(cfg: Config, tags) -> dict[str, float]:
-    return {name: rule_score(rule, tags) for name, rule in cfg.labels.items()}
+    """숨긴 표정은 빼고, 장면 컷 규칙에는 장면용 근거를 넣는다."""
+    scene = tags.scene() if hasattr(tags, "scene") else tags
+    return {name: rule_score(rule, scene if rule.kind == "scene" else tags)
+            for name, rule in cfg.labels.items() if not rule.hidden}
 
 
 def unknown_rule_tags(cfg: Config, known: Iterable[str]) -> dict[str, list[str]]:
@@ -231,9 +271,11 @@ class Learner:
 
     def __init__(self, cfg: Config, state: State):
         self.cfg = cfg
+        # 장면 컷은 얼굴 표정이 비슷하다고 같은 컷이 아니므로 SceneLearner 가 맡는다
+        skip = cfg.hidden_labels | {n for n, r in cfg.labels.items() if r.kind == "scene"}
         examples = [
             i for i in state.live()
-            if i.status == STATUS_CONFIRMED and i.label and i.tags
+            if i.status == STATUS_CONFIRMED and i.label and i.tags and i.label not in skip
         ]
         self.ids = [i.id for i in examples]
         self.labels = [i.label for i in examples]
@@ -289,11 +331,12 @@ def prompt_similarity(a: dict[str, float], b: dict[str, float]) -> float:
 class PromptLearner:
     """확정한 이미지와 '그 그림만의 프롬프트 태그'가 비슷한 이미지에 같은 표정을 추천한다."""
 
-    def __init__(self, state: State, ctx: PromptContext):
+    def __init__(self, state: State, ctx: PromptContext, skip: Iterable[str] = ()):
         self.ctx = ctx
+        skip = set(skip)
         self.examples: list[tuple[str, str, dict[str, float]]] = []
         for item in state.live():
-            if item.status == STATUS_CONFIRMED and item.label and item.prompt_tags:
+            if item.status == STATUS_CONFIRMED and item.label and item.prompt_tags and item.label not in skip:
                 weights = ctx.weights(item)
                 if weights:
                     self.examples.append((item.id, item.label, weights))
@@ -315,6 +358,69 @@ class PromptLearner:
         return out
 
 
+# ── 장면이 비슷한 본보기 ─────────────────────────────────────────
+class SceneLearner:
+    """장면 컷으로 확정한 이미지와 전체 그림의 장면 태그가 비슷한 이미지에 그 장면 컷을 추천한다.
+
+    얼굴 표정 태그는 빼고(무엇을 하는 그림인지만 본다), 세트 그림 모두에 있는 특징(캐릭터 생김새, 화풍)이
+    유사도를 덮지 않도록 세트 평균을 빼고 비교한다. 본보기가 한 장이어도 작동한다.
+    """
+
+    def __init__(self, cfg: Config, state: State):
+        scene = {n for n, r in cfg.labels.items() if r.kind == "scene" and not r.hidden}
+        self.examples: list[tuple[str, str, np.ndarray]] = []
+        if not scene:
+            return
+        tagged = [i for i in state.live() if i.tags]
+        words = sorted({t for i in tagged for t in i.tags if t not in EXPRESSION_TAGS})
+        self.index = {t: k for k, t in enumerate(words)}
+        groups: dict[tuple[str, str], list[np.ndarray]] = {}
+        for i in tagged:
+            groups.setdefault((i.character, i.set_name), []).append(self._raw(i))
+        everyone = [v for vs in groups.values() for v in vs]
+        self.all_mean = np.mean(everyone, axis=0) if len(everyone) >= MIN_SET_FOR_DF else None
+        self.means = {k: np.mean(vs, axis=0) for k, vs in groups.items() if len(vs) >= MIN_SET_FOR_DF}
+        for i in tagged:
+            if i.status == STATUS_CONFIRMED and i.label in scene:
+                vec = self.vector(i)
+                if vec.any():
+                    self.examples.append((i.id, i.label, vec))
+
+    def __len__(self) -> int:
+        return len(self.examples)
+
+    def _raw(self, item: Item) -> np.ndarray:
+        vec = np.zeros(len(self.index), dtype=np.float32)
+        for tag, p in item.tags.items():
+            k = self.index.get(tag)
+            if k is not None:
+                vec[k] = p
+        return vec
+
+    def vector(self, item: Item) -> np.ndarray:
+        vec = self._raw(item)
+        mean = self.means.get((item.character, item.set_name), self.all_mean)
+        if mean is not None:
+            vec = vec - mean
+        norm = float(np.linalg.norm(vec))
+        return vec / norm if norm > 0 else vec
+
+    def scores(self, item: Item) -> dict[str, float]:
+        if not self.examples or not item.tags:
+            return {}
+        vec = self.vector(item)
+        if not vec.any():
+            return {}
+        out: dict[str, float] = {}
+        for example_id, label, example in self.examples:
+            if example_id == item.id:
+                continue
+            sim = float(vec @ example)
+            if sim >= SCENE_MATCH_MIN:
+                out[label] = max(out.get(label, 0.0), SCENE_WEIGHT * sim)
+        return out
+
+
 # ── 합치기 ───────────────────────────────────────────────────────
 class Classifier:
     """판별에 필요한 것을 한 번 준비해 두고 여러 이미지에 쓴다."""
@@ -324,7 +430,9 @@ class Classifier:
         prompt_on = cfg.use_prompt if use_prompt is None else use_prompt
         self.ctx = PromptContext(state) if prompt_on else None
         self.learner = Learner(cfg, state) if learn else None
-        self.prompt_learner = PromptLearner(state, self.ctx) if (learn and self.ctx is not None) else None
+        self.prompt_learner = (PromptLearner(state, self.ctx, skip=cfg.hidden_labels)
+                               if (learn and self.ctx is not None) else None)
+        self.scene_learner = SceneLearner(cfg, state) if learn else None
 
     def scores(self, item: Item) -> dict[str, float]:
         scores = rule_scores(self.cfg, Evidence(item, self.ctx))
@@ -336,6 +444,14 @@ class Classifier:
         if self.prompt_learner is not None:
             for label, sim in self.prompt_learner.scores(item).items():
                 scores[label] = max(scores.get(label, 0.0), sim)
+        if getattr(self, "scene_learner", None) is not None:
+            for label, score in self.scene_learner.scores(item).items():
+                scores[label] = max(scores.get(label, 0.0), score)
+        for hidden in self.cfg.hidden_labels:
+            scores.pop(hidden, None)
+        scene_best = max((v for l, v in scores.items() if self.cfg.label_kind(l) == "scene"), default=0.0)
+        if scene_best >= SCENE_DOMINANT:
+            scores = {l: (v if self.cfg.label_kind(l) == "scene" else v * EMOTION_UNDER_SCENE) for l, v in scores.items()}
         return scores
 
     def rank(self, item: Item) -> list[tuple[str, float]]:
@@ -349,7 +465,7 @@ class Classifier:
         ranked = self.rank(item)
         item.alts = [[l, round(s, 4)] for l, s in ranked[:5] if s > 0.01]
         if not ranked or ranked[0][1] < self.cfg.min_score:
-            item.auto_label = self.cfg.fallback_label or (ranked[0][0] if ranked else None)
+            item.auto_label = self.cfg.effective_fallback or (ranked[0][0] if ranked else None)
             item.auto_score = round(ranked[0][1], 4) if ranked else 0.0
             item.auto_margin = 0.0
         else:
@@ -364,7 +480,7 @@ class Classifier:
 def classify_item(cfg: Config, item: Item, learner: Learner | None = None) -> None:
     """이미지 하나를 규칙(과 주어진 본보기)만으로 판별한다. 프롬프트 근거는 쓰지 않는다."""
     solo = Classifier.__new__(Classifier)
-    solo.cfg, solo.ctx, solo.learner, solo.prompt_learner = cfg, None, learner, None
+    solo.cfg, solo.ctx, solo.learner, solo.prompt_learner, solo.scene_learner = cfg, None, learner, None, None
     solo.classify(item)
 
 
@@ -395,6 +511,12 @@ def relabel(cfg: Config, state: State) -> dict[str, int]:
         if needs_review(cfg, item):
             stats["needs_review"] += 1
     return stats
+
+
+def visible_labels(cfg: Config, state: State) -> list[str]:
+    """숨기지 않은 표정 (검수 화면의 표정 자판, 숫자 키는 이 순서로 붙는다)."""
+    hidden = cfg.hidden_labels
+    return [name for name in all_labels(cfg, state) if name not in hidden]
 
 
 def all_labels(cfg: Config, state: State) -> list[str]:

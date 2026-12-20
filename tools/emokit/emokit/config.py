@@ -198,8 +198,12 @@ max_rating = "sensitive"      # 모아 보기 그림에 보여 줄 수위 상한
 # words: 이미지에 든 생성 프롬프트(NovelAI)에 이 낱말이 있으면 점수가 오릅니다.
 #        비슷한 말도 함께 찾습니다 (scared 는 terrified, afraid, horror … 도 포함).
 #        프롬프트에 쓰는 자기만의 말을 넣어도 됩니다. 예: words = { pointing = 0.8 }
+# kind: "scene" 이면 얼굴 표정이 아니라 장면 컷입니다(스킨십, 시선 …). 판별에서 얼굴보다 전체 그림과
+#       프롬프트를 중시하고, 프롬프트 문구에서 '장면 컷' 묶음으로 따로 적습니다. 적지 않으면 감정 표정.
+# description: 언제 쓰는 표정인지 짧게. 프롬프트 문구에 함께 적혀 챗봇이 고르는 데 씁니다.
+# hidden = true: 추천 후보와 검수 화면의 표정 자판에서 뺍니다. 이미 매긴 번호와 확정한 이미지는 그대로입니다.
 # 표정 이름은 자유롭게 바꾸거나 추가, 삭제할 수 있습니다.
-# 여기 적힌 순서가 번호를 처음 매길 때의 순서가 됩니다.
+# 여기 적힌 순서가 번호를 처음 매길 때의 순서이자, 검수 화면의 숫자 키(1~0) 순서입니다.
 
 '''
 
@@ -209,12 +213,24 @@ def default_config_text(name: str) -> str:
     return DEFAULT_CONFIG_HEAD.replace("@@NAME@@", safe) + DEFAULT_LABELS_TOML
 
 
+LABEL_KINDS = ("emotion", "scene")
+DESCRIPTION_MAX = 200
+
+
 @dataclass
 class LabelRule:
     name: str
     any: dict[str, float] = field(default_factory=dict)
     not_: dict[str, float] = field(default_factory=dict)
     words: dict[str, float] = field(default_factory=dict)   # 생성 프롬프트에서만 찾는 낱말
+    kind: str = "emotion"                                   # emotion = 감정 표정, scene = 장면 컷
+    description: str = ""                                   # 언제 쓰는 표정인지 (프롬프트 문구에 들어감)
+    hidden: bool = False                                    # 추천 후보·검수 자판에서 뺌
+
+    @property
+    def has_meta(self) -> bool:
+        """규칙(any/not/words) 말고도 이 블록에 남겨 둘 정보가 있는가."""
+        return self.kind != "emotion" or bool(self.description) or self.hidden
 
 
 @dataclass
@@ -322,6 +338,23 @@ class Config:
         if self.fallback_label and self.fallback_label not in names:
             names.insert(0, self.fallback_label)
         return names
+
+    @property
+    def hidden_labels(self) -> set[str]:
+        return {name for name, rule in self.labels.items() if rule.hidden}
+
+    def label_kind(self, name: str) -> str:
+        rule = self.labels.get(name)
+        return rule.kind if rule else "emotion"
+
+    def label_description(self, name: str) -> str:
+        rule = self.labels.get(name)
+        return rule.description if rule else ""
+
+    @property
+    def effective_fallback(self) -> str:
+        """숨긴 표정은 '뚜렷하지 않을 때 붙일 표정'으로도 쓰지 않는다."""
+        return "" if self.fallback_label in self.hidden_labels else self.fallback_label
 
 
 def _choice(value: Any, allowed: tuple[str, ...], key: str) -> str:
@@ -465,11 +498,24 @@ def parse_config(root: Path, data: dict[str, Any]) -> Config:
     for name, raw in labels.items():
         if not isinstance(raw, dict):
             raise ConfigError(f'[labels."{name}"] 형식이 올바르지 않습니다.')
+        kind = raw.get("kind", "emotion")
+        if kind not in LABEL_KINDS:
+            raise ConfigError(f'labels."{name}".kind 는 "emotion"(감정 표정) 또는 "scene"(장면 컷)이어야 합니다: {kind!r}')
+        description = raw.get("description", "")
+        if not isinstance(description, str):
+            raise ConfigError(f'labels."{name}".description 은 글자여야 합니다.')
+        description = " ".join(description.split())
+        if len(description) > DESCRIPTION_MAX:
+            raise ConfigError(f'labels."{name}".description 은 {DESCRIPTION_MAX}자 이하로 적어 주세요.')
+        hidden = raw.get("hidden", False)
+        if not isinstance(hidden, bool):
+            raise ConfigError(f'labels."{name}".hidden 은 true 또는 false 여야 합니다.')
         cfg.labels[str(name)] = LabelRule(
             name=str(name),
             any=_weights(raw.get("any"), f'labels."{name}".any'),
             not_=_weights(raw.get("not"), f'labels."{name}".not'),
             words=_weights(raw.get("words"), f'labels."{name}".words'),
+            kind=kind, description=description, hidden=hidden,
         )
     return cfg
 

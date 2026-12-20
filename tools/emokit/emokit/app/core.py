@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import csv
+import dataclasses
 import fnmatch
 import hashlib
 import os
@@ -20,9 +21,9 @@ from typing import Any, BinaryIO, Callable
 
 from .. import __version__, cli
 from ..build import make_plan
-from ..classify import all_labels, needs_review
+from ..classify import all_labels, needs_review, visible_labels
 from ..codes import CodeLock, full_key
-from ..config import CONFIG_NAME, Config, ConfigError, LabelRule, find_root, load_config
+from ..config import CONFIG_NAME, DESCRIPTION_MAX, LABEL_KINDS, Config, ConfigError, LabelRule, find_root, load_config
 from ..hosting import resolve_base_url
 from ..naming import normalize_ext, normalize_label, sanitize_component
 from ..review.server import ApiError, ReviewApp
@@ -479,7 +480,7 @@ class AppCore:
             "variant": e.variant, "library": e.library_rel, "hosting": e.hosting_name,
             "new": full_key(e.character, e.set_name, e.label, e.variant) in new,
             "write": e.library_rel in lib_write or e.hosting_name in host_write,
-            "auto": e.item_id in auto_ids,
+            "auto": e.item_id in auto_ids, "kind": cfg.label_kind(e.label),
         } for e in plan.entries]
         return {
             "entries": entries, "warnings": [appify(w) for w in plan.warnings], "errors": [appify(e) for e in plan.errors],
@@ -528,17 +529,109 @@ class AppCore:
             suggested = Counter(i.auto_label for i in live if i.status in (STATUS_NEW, STATUS_AUTO) and i.auto_label)
             index = CodeLock.load(cfg.lock_path).data["index"]["emotion"]
             seen_tags = Counter(t for i in live for t, p in i.tags.items() if p >= 0.2)
+            dock = visible_labels(cfg, state)
+        keys = {name: ("1234567890"[k] if k < 10 else None) for k, name in enumerate(dock)}
         items = []
         for name in names:
             rule = cfg.labels.get(name)
+            has_rule = bool(rule and (rule.any or rule.not_ or rule.words))
             items.append({
                 "name": name, "code": index.get(name),
-                "rule": {"any": rule.any, "not": rule.not_, "words": rule.words} if rule else None,
+                "rule": {"any": rule.any, "not": rule.not_, "words": rule.words} if has_rule else None,
+                "kind": cfg.label_kind(name), "description": cfg.label_description(name),
+                "hidden": bool(rule and rule.hidden), "key": keys.get(name),
                 "fallback": name == cfg.fallback_label,
                 "confirmed": confirmed.get(name, 0), "suggested": suggested.get(name, 0),
             })
         vocab = sorted(set(EXPRESSION_TAGS) | {t for t, _ in seen_tags.most_common(300)})
         return {"labels": items, "vocab": vocab, "fallback": cfg.fallback_label}
+
+    @staticmethod
+    def _rule_for(cfg: Config, name: str) -> LabelRule:
+        """설정에 있는 규칙(없으면 빈 규칙)의 복사본."""
+        rule = cfg.labels.get(name)
+        return dataclasses.replace(rule) if rule else LabelRule(name=name)
+
+    def _known_labels(self, s: Session) -> list[str]:
+        with s.lock:
+            assert s.cfg is not None and s.state is not None
+            return all_labels(s.cfg, s.state)
+
+    def set_label_meta(self, body: dict[str, Any]) -> dict[str, Any]:
+        """표정의 종류(감정/장면), 설명, 숨기기를 바꾼다. 번호와 확정한 이미지는 그대로다."""
+        s = self.ready()
+        name = str(body.get("name", ""))
+        if name not in self._known_labels(s):
+            raise ApiError(404, f"없는 표정입니다: {name}")
+        assert s.cfg is not None
+        rule = self._rule_for(s.cfg, name)
+        notes: list[str] = []
+        if "kind" in body:
+            if body["kind"] not in LABEL_KINDS:
+                raise ApiError(400, "종류는 감정 표정(emotion) 또는 장면 컷(scene)이어야 합니다.")
+            rule.kind = body["kind"]
+        if "description" in body:
+            text = " ".join(str(body["description"] or "").split())
+            if len(text) > DESCRIPTION_MAX:
+                raise ApiError(400, f"설명은 {DESCRIPTION_MAX}자 이하로 적어 주세요.")
+            rule.description = text
+        clear_fallback = False
+        if "hidden" in body:
+            rule.hidden = bool(body["hidden"])
+            if rule.hidden and name == s.cfg.fallback_label:
+                clear_fallback = True
+                notes.append(f"'{name}' 은 '뚜렷하지 않을 때 붙일 표정'이었습니다. 숨기면서 그 설정을 비웠습니다"
+                             " (이제 뚜렷하지 않을 때는 가장 점수가 높은 표정을 추천합니다).")
+
+        def change(text: str) -> str:
+            text = tomledit.set_label_rule(text, rule)
+            if clear_fallback:
+                text = tomledit.set_value(text, "classify", "fallback_label", "")
+            return text
+
+        self._edit_config(change)
+        return {**self.labels(), "notes": notes}
+
+    def set_label_order(self, body: dict[str, Any]) -> dict[str, Any]:
+        """표정 순서를 바꾼다. 검수 화면의 숫자 키와, 앞으로 새로 매길 번호의 순서가 이 순서를 따른다."""
+        s = self.ready()
+        names = body.get("names")
+        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+            raise ApiError(400, "names 는 표정 이름 목록이어야 합니다.")
+        known = self._known_labels(s)
+        unknown = [n for n in names if n not in known]
+        if unknown:
+            raise ApiError(400, f"없는 표정이 있습니다: {', '.join(unknown)}")
+        assert s.cfg is not None
+        rules = {n: self._rule_for(s.cfg, n) for n in names}
+        self._edit_config(lambda text: tomledit.reorder_labels(text, names, rules))
+        return self.labels()
+
+    def hide_unused(self) -> dict[str, Any]:
+        """확정한 이미지도 매긴 번호도 없는 표정을 모두 숨긴다."""
+        s = self.ready()
+        data = self.labels()
+        targets = [l["name"] for l in data["labels"] if not l["hidden"] and not l["confirmed"] and l["code"] is None]
+        if not targets:
+            return {**data, "hidden_now": [], "notes": []}
+        assert s.cfg is not None
+        rules = []
+        for name in targets:
+            rule = self._rule_for(s.cfg, name)
+            rule.hidden = True
+            rules.append(rule)
+        clear_fallback = s.cfg.fallback_label in targets
+        notes = [f"'{s.cfg.fallback_label}' 은 '뚜렷하지 않을 때 붙일 표정'이었습니다. 숨기면서 그 설정을 비웠습니다."] if clear_fallback else []
+
+        def change(text: str) -> str:
+            for rule in rules:
+                text = tomledit.set_label_rule(text, rule)
+            if clear_fallback:
+                text = tomledit.set_value(text, "classify", "fallback_label", "")
+            return text
+
+        self._edit_config(change)
+        return {**self.labels(), "hidden_now": targets, "notes": notes}
 
     def _edit_config(self, change: Callable[[str], str]) -> Config:
         s = self.need()
@@ -558,13 +651,13 @@ class AppCore:
         name = normalize_label(str(body.get("name", "")))
         if not name:
             raise ApiError(400, "표정 이름이 비어 있습니다.")
+        s = self.ready()
+        assert s.cfg is not None
+        rule = self._rule_for(s.cfg, name)        # 종류·설명·숨김은 그대로 둔다
         try:
-            rule = LabelRule(
-                name=name,
-                any=tomledit.parse_weights(body.get("any"), "특징(any)"),
-                not_=tomledit.parse_weights(body.get("not"), "빼는 특징(not)"),
-                words=tomledit.parse_weights(body.get("words"), "프롬프트 낱말(words)"),
-            )
+            rule.any = tomledit.parse_weights(body.get("any"), "특징(any)")
+            rule.not_ = tomledit.parse_weights(body.get("not"), "빼는 특징(not)")
+            rule.words = tomledit.parse_weights(body.get("words"), "프롬프트 낱말(words)")
         except tomledit.EditError as exc:
             raise ApiError(400, str(exc)) from None
         self._edit_config(lambda text: tomledit.set_label_rule(text, rule))
@@ -575,7 +668,13 @@ class AppCore:
         s = self.ready()
         if s.cfg and name == s.cfg.fallback_label:
             raise ApiError(400, "'뚜렷하지 않을 때 붙일 표정'은 규칙을 지울 수 없습니다. 설정에서 다른 표정으로 바꾼 뒤 지우세요.")
-        self._edit_config(lambda text: tomledit.remove_label_rule(text, name))
+        assert s.cfg is not None
+        rule = s.cfg.labels.get(name)
+        if rule is not None and rule.has_meta:
+            emptied = dataclasses.replace(rule, any={}, not_={}, words={})
+            self._edit_config(lambda text: tomledit.set_label_rule(text, emptied))
+        else:
+            self._edit_config(lambda text: tomledit.remove_label_rule(text, name))
         return self.labels()
 
     # ── 번호 ──

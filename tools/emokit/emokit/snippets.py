@@ -81,8 +81,19 @@ def choose_style(cfg: Config, plan: Plan) -> str:
     return "rule" if all(s == label_sets[0] for s in label_sets) else "table"
 
 
+def _by_kind(cfg: Config, items: list[tuple[str, list[str]]]) -> tuple[list, list]:
+    """(감정 표정들, 장면 컷들) 로 나눈다. 순서는 그대로."""
+    emotion = [x for x in items if cfg.label_kind(x[0]) != "scene"]
+    scene = [x for x in items if cfg.label_kind(x[0]) == "scene"]
+    return emotion, scene
+
+
 def prompt_block(cfg: Config, plan: Plan, base: BaseUrl) -> str:
-    """프롬프트에 그대로 붙여 넣을 문구."""
+    """프롬프트에 그대로 붙여 넣을 문구.
+
+    표정마다 종류(감정 표정 / 장면 컷)와 설명을 적어 두었으면, 번호를 두 묶음으로 나누고 설명을 붙인다.
+    둘 다 없으면 예전과 똑같은 문구를 만든다.
+    """
     if not plan.entries:
         return "(정리된 이미지가 없습니다)"
     by_file = plan.export_ext is None
@@ -95,13 +106,21 @@ def prompt_block(cfg: Config, plan: Plan, base: BaseUrl) -> str:
     multi_char = len({g[0] for g in groups}) > 1
     has_variants = any(e.variant > 0 for e in plan.entries)
     style = choose_style(cfg, plan)
+    in_plan = list(dict.fromkeys(e.label for e in plan.entries))
+    scenes = [l for l in in_plan if cfg.label_kind(l) == "scene"]
+    emotions = [l for l in in_plan if cfg.label_kind(l) != "scene"]
+    split = bool(scenes)
 
-    lines = [
-        "[표정 이미지 규칙]",
-        f"응답할 때마다 지금 감정에 가장 가까운 표정 하나를 고르고, 아래 형식의 {slot} 자리에 그 표정의 {what_obj} 넣어 한 번만 출력한다.",
-        image_line,
-        "",
-    ]
+    if not split:
+        first = f"응답할 때마다 지금 감정에 가장 가까운 표정 하나를 고르고, 아래 형식의 {slot} 자리에 그 표정의 {what_obj} 넣어 한 번만 출력한다."
+        how = []
+    elif emotions:
+        first = f"응답할 때마다 아래에서 하나를 골라, 아래 형식의 {slot} 자리에 그 {what_obj} 넣어 한 번만 출력한다."
+        how = ["응답이 '장면 컷'에 해당하는 장면을 그리면 그 장면 컷을 고르고, 그렇지 않으면 지금 감정에 가장 가까운 '감정 표정'을 고른다."]
+    else:
+        first = f"응답이 그리는 장면에 가장 맞는 장면 컷 하나를 골라, 아래 형식의 {slot} 자리에 그 {what_obj} 넣어 한 번만 출력한다."
+        how = []
+    lines = ["[표정 이미지 규칙]", first, *how, image_line, ""]
     if style == "rule":
         scheme = plan.lock.scheme  # type: ignore[union-attr]
         idx = plan.lock.data["index"]  # type: ignore[union-attr]
@@ -121,7 +140,12 @@ def prompt_block(cfg: Config, plan: Plan, base: BaseUrl) -> str:
             lines.append("캐릭터 번호: " + ", ".join(f"{c}={idx['character'][c]}" for c in chars))
         if len(sets) > 1:
             lines.append("세트 번호: " + ", ".join(f"{s}={idx['set'][s]}" for s in sets))
-        lines.append("표정 번호: " + ", ".join(f"{l}={idx['emotion'][l]}" for l in labels))
+        if split:
+            if emotions:
+                lines.append("감정 표정 번호: " + ", ".join(f"{l}={idx['emotion'][l]}" for l in labels if l in emotions))
+            lines.append("장면 컷 번호: " + ", ".join(f"{l}={idx['emotion'][l]}" for l in labels if l in scenes))
+        else:
+            lines.append("표정 번호: " + ", ".join(f"{l}={idx['emotion'][l]}" for l in labels))
         sample = plan.entries[-1]
         lines.append(f"예: {sample.character + '의 ' if multi_char else ''}{sample.set_name} 세트의 {sample.label} → {sample.code}")
         present = {(e.character, e.set_name, e.label) for e in plan.entries}
@@ -132,13 +156,39 @@ def prompt_block(cfg: Config, plan: Plan, base: BaseUrl) -> str:
         if holes:
             lines.append("다음 조합은 이미지가 없으므로 쓰지 않는다: " + ", ".join(holes))
     elif len(groups) == 1:
-        lines.append(f"표정 {what}:")
-        lines.append(_pairs(_label_codes(groups[0][2], by_file)))
+        if split:
+            emotion_items, scene_items = _by_kind(cfg, _label_codes(groups[0][2], by_file))
+            if emotion_items:
+                lines.append(f"감정 표정 {what}:")
+                lines.append(_pairs(emotion_items))
+            lines.append(f"장면 컷 {what}:")
+            lines.append(_pairs(scene_items))
+        else:
+            lines.append(f"표정 {what}:")
+            lines.append(_pairs(_label_codes(groups[0][2], by_file)))
     else:
-        lines.append(f"표정 {what} (지금의 {'캐릭터와 ' if multi_char else ''}세트에 해당하는 줄에서만 고른다):")
-        for character, set_name, entries in groups:
-            head = f"{character} / {set_name}" if multi_char else set_name
-            lines.append(f"- {head}: {_pairs(_label_codes(entries, by_file))}")
+        where = f"지금의 {'캐릭터와 ' if multi_char else ''}세트에 해당하는 줄에서만 고른다"
+        if split:
+            for title, pick in (("감정 표정", 0), ("장면 컷", 1)):
+                rows = []
+                for character, set_name, entries in groups:
+                    part = _by_kind(cfg, _label_codes(entries, by_file))[pick]
+                    if part:
+                        head = f"{character} / {set_name}" if multi_char else set_name
+                        rows.append(f"- {head}: {_pairs(part)}")
+                if rows:
+                    lines.append(f"{title} {what} ({where}):")
+                    lines += rows
+        else:
+            lines.append(f"표정 {what} ({where}):")
+            for character, set_name, entries in groups:
+                head = f"{character} / {set_name}" if multi_char else set_name
+                lines.append(f"- {head}: {_pairs(_label_codes(entries, by_file))}")
+    described = [(l, cfg.label_description(l)) for l in in_plan if cfg.label_description(l)]
+    if described:
+        lines.append("")
+        lines.append("표정 설명 (이럴 때 고른다):")
+        lines += [f"- {l}: {d}" for l, d in described]
     lines.append("")
     if has_variants and style == "table":
         lines.append(f"{what_subj} | 로 여러 개 적혀 있으면 그중 하나를 골라 쓴다.")

@@ -113,6 +113,7 @@ button { cursor: pointer; }
 .key .num { font-size: 11px; font-weight: 400; color: var(--dim); }
 .key.k-act { background: transparent; font-weight: 500; }
 .key.k-accept { border-color: var(--ok); }
+.key.k-scene { border-style: dashed; border-bottom-style: solid; }   /* 장면 컷: 점선 테두리로 감정 표정과 구별 */
 .dock input { background: #2f3237; border: 1px solid #54585f; border-radius: 7px; padding: 6px 10px; width: 150px; }
 .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 6px; }
 
@@ -209,7 +210,10 @@ function absorb(data, replaceAll) {
   if (replaceAll) { S.items.clear(); S.order = []; }
   for (const it of data.items || []) { if (!S.items.has(it.id)) S.order.push(it.id); S.items.set(it.id, it); }
   if (data.labels) S.labels = data.labels;
+  if (data.dock) S.dock = data.dock;            // 표정 자판(숨긴 표정은 빠짐). 숫자 키는 이 순서로 붙는다
+  if (data.label_info) S.info = data.label_info;
 }
+const dockLabels = () => S.dock || S.labels;
 async function load() {
   const res = await fetch("api/state?t=" + encodeURIComponent(TOKEN));
   const data = await res.json();
@@ -390,10 +394,13 @@ function renderDock() {
   $("dockSay").textContent = n ? n + "장을 골랐습니다. 붙일 표정을 누르거나 숫자 키를 누르세요." : "이미지를 고른 뒤 표정을 누르세요. 방향키로 이동, Enter 는 추천대로 확정, X 는 제외, U 는 확정 취소, Space 는 크게 보기입니다.";
   const row = $("dockKeys"); row.replaceChildren();
   const counts = new Map(); for (const it of S.items.values()) if (it.status === "confirmed") counts.set(it.label, (counts.get(it.label) || 0) + 1);
-  S.labels.forEach((label, i) => {
-    const b = el("button", "key"); b.type = "button";
+  dockLabels().forEach((label, i) => {
+    const info = (S.info || {})[label] || {};
+    const b = el("button", "key" + (info.kind === "scene" ? " k-scene" : "")); b.type = "button";
     b.append(el("kbd", null, KEYS[i] || ""), label);
+    if (info.kind === "scene") b.append(el("span", "num", "장면"));
     if (counts.get(label)) b.append(el("span", "num", String(counts.get(label))));
+    b.title = (info.kind === "scene" ? "장면 컷" : "감정 표정") + (info.description ? ": " + info.description : "");
     b.addEventListener("click", () => applyLabel(label)); row.append(b);
   });
   const input = el("input"); input.id = "newLabel"; input.placeholder = "새 표정 이름 (/)"; input.setAttribute("list", "labelList"); input.setAttribute("aria-label", "새 표정 이름");
@@ -553,7 +560,7 @@ document.addEventListener("keydown", (e) => {
   else if (k === " ") { e.preventDefault(); if (S.focus) openOver(S.focus); }
   else if (k === "/") { e.preventDefault(); const i = $("newLabel"); if (i) i.focus(); }
   else if (k === "Escape") { clearSel(); refreshSel(); }
-  else { const i = KEYS.indexOf(k); if (i >= 0 && S.labels[i]) { e.preventDefault(); applyLabel(S.labels[i]); } }
+  else { const i = KEYS.indexOf(k); const keys = dockLabels(); if (i >= 0 && keys[i]) { e.preventDefault(); applyLabel(keys[i]); } }
 });
 
 // 화면에 파일을 떨어뜨렸을 때 창이 그 파일로 넘어가 버리지 않게
