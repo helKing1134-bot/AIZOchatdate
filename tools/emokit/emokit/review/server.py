@@ -277,6 +277,23 @@ def index_page(token: str, app_mode: bool = False) -> str:
     return _index_html().replace("__EMOKIT_TOKEN__", token).replace("__EMOKIT_APP__", "1" if app_mode else "0")
 
 
+def drop_body(handler: BaseHTTPRequestHandler, left: int | None = None, limit: int = 1 << 20) -> None:
+    """거절한 요청의 남은 본문을 읽어 버리고 연결을 닫게 한다. left 를 비우면 본문 전체.
+
+    읽지 않은 본문이 남은 채로 닫으면 Windows 가 연결을 끊어 버려서, 거절한 까닭이 화면에 닿지 않는다.
+    limit 보다 크면 받아 주지 않고 그냥 닫는다.
+    """
+    handler.close_connection = True
+    if left is None:
+        given = handler.headers.get("Content-Length") or ""
+        left = int(given) if given.isdecimal() else 0
+    while 0 < left <= limit:
+        chunk = handler.rfile.read(min(1 << 16, left))
+        if not chunk:
+            break
+        left -= len(chunk)
+
+
 def make_handler(app: ReviewApp, token: str) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         server_version = "emokit"
@@ -339,7 +356,7 @@ def make_handler(app: ReviewApp, token: str) -> type[BaseHTTPRequestHandler]:
         def do_POST(self) -> None:  # noqa: N802
             url = urlparse(self.path)
             if not self._host_ok() or not self._token_ok({}):
-                self.close_connection = True  # 본문을 읽지 않았으므로 연결을 재사용하지 않는다
+                drop_body(self)
                 return self._json(403, {"error": "허용되지 않은 접근입니다."})
             try:
                 length = int(self.headers.get("Content-Length") or 0)

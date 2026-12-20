@@ -409,7 +409,10 @@ def test_http_job_review_upload_round_trip(server, core, proj):
     status, up = call(server, "/api/inbox/upload?name=%EC%83%88.png&dir=", raw=buf.getvalue())
     assert status == 200 and up["status"] == "added" and (proj.inbox / "새.png").is_file()
     status, err = call(server, "/api/inbox/upload?name=x.exe&dir=", raw=b"MZ")
-    assert status == 400
+    assert status == 400 and "x.exe" in err["error"]
+    big = buf.getvalue() + b"\0" * (3 << 20)            # 큰 파일을 거절해도 까닭이 화면에 닿는다
+    status, err = call(server, "/api/inbox/upload?name=big.png&dir=a/b/c", raw=big)
+    assert status == 400 and "폴더 단계" in err["error"]
     for path in ("/api/home", "/api/status", "/api/plan", "/api/labels", "/api/codes", "/api/settings", "/api/inbox", "/api/outputs"):
         assert call(server, path)[0] == 200, path
 

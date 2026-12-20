@@ -2,6 +2,7 @@
 
 파일 이름(확장자 제외)이 표정 이름과 같으면 그 이름을 정답으로 본다.
 `웃음2.png`, `웃음_2.png` 처럼 뒤에 숫자가 붙은 것도 `웃음` 으로 본다.
+PeroPix 가 지은 이름(`001_웃음_0000001.png`)은 가운데의 슬롯 이름으로 본다.
 
 이미지에 생성 프롬프트가 들어 있으면 '그림만 본 결과'와 '프롬프트까지 쓴 결과'를 나란히 잰다.
 어느 쪽도 확정한 본보기는 쓰지 않는다(정답을 미리 알려 주는 셈이 되므로).
@@ -16,6 +17,7 @@ from pathlib import Path
 from .classify import Classifier, all_labels
 from .config import Config
 from .naming import normalize_label
+from .peropix import match_label, slot_of
 from .state import STATUS_AUTO, STATUS_CONFIRMED, STATUS_EXCLUDED, STATUS_NEW, Item, State
 
 _TRAILING_NUMBER = re.compile(r"[ _\-]*\d+$")
@@ -43,6 +45,9 @@ def truth_from_name(stem: str, labels: set[str]) -> str | None:
     name = normalize_label(stem)
     if name in labels:
         return name
+    slot = slot_of(stem)
+    if slot is not None:
+        return match_label(slot[1], sorted(labels))
     base = _TRAILING_NUMBER.sub("", name)
     return base if base and base in labels else None
 

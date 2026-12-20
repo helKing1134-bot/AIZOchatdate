@@ -13,14 +13,26 @@ from importlib import resources
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from ..review.server import ApiError, index_page
-from .core import AppCore
+from ..review.server import ApiError, drop_body, index_page
+from .core import MAX_UPLOAD, AppCore
 
 MAX_JSON = 16 * 1024 * 1024
 
 
 def _app_html(token: str) -> str:
     return resources.files("emokit.app").joinpath("index.html").read_text(encoding="utf-8").replace("__EMOKIT_TOKEN__", token)
+
+
+class _Body:
+    """요청 본문. 아직 읽지 않은 양을 기억한다."""
+
+    def __init__(self, stream: Any, length: int):
+        self.stream, self.left = stream, length
+
+    def read(self, size: int) -> bytes:
+        chunk = self.stream.read(size)
+        self.left -= len(chunk)
+        return chunk
 
 
 def _icon() -> bytes:
@@ -130,6 +142,7 @@ def make_handler(core: AppCore, token: str) -> type[BaseHTTPRequestHandler]:
                     "/api/codes": core.codes,
                     "/api/settings": core.settings,
                     "/api/inbox": core.inbox_folders,
+                    "/api/peropix": lambda: core.peropix(q("folder")),
                     "/api/job": lambda: core.job_view(int(q("since", "0") or 0)),
                 }
                 fn = routes.get(path)
@@ -147,16 +160,17 @@ def make_handler(core: AppCore, token: str) -> type[BaseHTTPRequestHandler]:
             # 창을 닫을 때 보내는 신호(sendBeacon)는 머리글을 붙일 수 없어 주소의 토큰을 받는다
             allow_query = path == "/api/bye"
             if not self._host_ok() or not self._token_ok(query, allow_query=allow_query):
-                self.close_connection = True
+                drop_body(self)
                 return self._json(403, {"error": "허용되지 않은 접근입니다."})
             q = lambda key, default="": (query.get(key) or [default])[0]  # noqa: E731
             try:
                 if path == "/api/inbox/upload":
                     length = int(self.headers.get("Content-Length") or 0)
+                    upload = _Body(self.rfile, length)
                     try:
-                        result = core.upload(q("name"), q("dir"), self.rfile, length)
+                        result = core.upload(q("name"), q("dir"), upload, length)
                     except ApiError:
-                        self.close_connection = True   # 본문을 다 읽지 않았을 수 있다
+                        drop_body(self, upload.left, limit=MAX_UPLOAD)
                         raise
                     return self._json(200, result)
                 if path == "/api/labels/import":
@@ -186,6 +200,8 @@ def make_handler(core: AppCore, token: str) -> type[BaseHTTPRequestHandler]:
                     "/api/open": lambda: core.open_target(str(body.get("which", ""))),
                     "/api/job": lambda: core.start_job(body),
                     "/api/job/stop": core.stop_job,
+                    "/api/peropix/open": lambda: core.open_peropix(body.get("path", ""), body.get("folder", "")),
+                    "/api/peropix/slot_set": core.make_slot_set,
                     "/api/labels/rule": lambda: core.save_rule(body),
                     "/api/labels/remove_rule": lambda: core.remove_rule(body),
                     "/api/labels/meta": lambda: core.set_label_meta(body),

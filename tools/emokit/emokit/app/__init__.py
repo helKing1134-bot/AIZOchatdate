@@ -73,6 +73,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--keep-open", action="store_true", help="창을 모두 닫아도 끄지 않는다")
     p.add_argument("--new", action="store_true", help="이미 떠 있는 앱이 있어도 새로 띄운다")
     p.add_argument("--make-shortcuts", action="store_true", help="바탕화면과 시작 메뉴에 바로가기를 만들고 끝낸다")
+    p.add_argument("--peropix", metavar="폴더", help="이을 PeroPix 폴더. 'PeroPix 연결' 화면으로 연다 (PeroPix 앱의 emokit 버튼이 씀)")
+    p.add_argument("--from", dest="peropix_from", default="", metavar="하위폴더", help="그 화면에서 처음에 골라 둘 폴더. 예: gallery/하루")
     return p
 
 
@@ -100,13 +102,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     project = str(Path(args.project).resolve()) if args.project else None
+    link = {"path": args.peropix, "folder": args.peropix_from} if args.peropix else None
+    page = "#peropix" if link else ""
 
     if not args.new and not args.port:
         info = desktop.running_instance()
         if info and info["version"] == __version__:
             if project:
                 _post(info, "/api/project/open", {"path": project})
-            desktop.open_window(info["url"], args.window)
+            if link:
+                _post(info, "/api/peropix/open", link)
+            desktop.open_window(info["url"] + page, args.window)
             print(f"이미 떠 있는 emokit 창을 엽니다: {info['url']}", flush=True)
             return 0
         if info:   # 옛 판이 떠 있음: 끄고 새로 띄운다
@@ -124,10 +130,15 @@ def main(argv: list[str] | None = None) -> int:
                 server.core.open_project(path)
             except ApiError as exc:
                 print(f"프로젝트를 열지 못했습니다: {exc.message}", flush=True)
+    if link:
+        try:
+            server.core.open_peropix(**link)
+        except ApiError as exc:
+            print(exc.message, flush=True)
     server.start()
     desktop.write_instance(server.port, server.token, __version__)
     print(f"emokit {__version__} 앱: {server.url}", flush=True)
-    how = desktop.open_window(server.url, args.window)
+    how = desktop.open_window(server.url + page, args.window)
     if how == "none" and args.window != "none":
         print("창을 열지 못했습니다. 위 주소를 브라우저에 붙여 넣으세요.", flush=True)
     try:

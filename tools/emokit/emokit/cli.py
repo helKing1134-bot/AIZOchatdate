@@ -12,18 +12,19 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from importlib import resources
 from pathlib import Path
+from typing import Iterable
 
-from . import __version__
+from . import __version__, peropix
 from .build import apply_plan, make_plan
 from .check import check as run_check
-from .classify import PromptContext, all_labels, needs_review, relabel, unknown_rule_tags
+from .classify import PromptContext, all_labels, needs_review, relabel, unknown_rule_tags, visible_labels
 from .codes import CodeError, CodeLock
 from .config import CONFIG_NAME, Config, ConfigError, default_config_text, find_root, load_config
 from .evaluate import adopt_names, eval_markdown, evaluate
 from .hosting import detect_git, resolve_base_url, verify_urls
 from .naimeta import read_metadata
 from .naming import normalize_label
-from .scan import scan
+from .scan import _find_item, add_to_inbox, inbox_parts, scan, sha256_file
 from .sheet import make_sheets, preview_markdown, preview_rows
 from .snippets import coverage_md, write_outputs
 from .state import (
@@ -335,6 +336,67 @@ def cmd_adopt_names(args: argparse.Namespace) -> int:
     cfg, state = _open(args)
     if do_adopt(cfg, state, any_name=args.all):
         do_relabel(cfg, state)
+    return 0
+
+
+# ── peropix: PeroPix 의 그림 가져오기 ─────────────────────────────
+def do_peropix(cfg: Config, state: State, source: Path, parts: list[str], labels: dict[str, str],
+               skip: Iterable[str] = (), progress=None, stop=None) -> dict[str, int]:
+    """source 폴더의 그림을 inbox/<parts> 로 복사하고, 슬롯에 정해 준 표정으로 확정한다. 원본은 그대로 둔다.
+
+    labels = {슬롯 키: 표정}. 표정을 정하지 않은 슬롯은 판별과 검수에 맡긴다.
+    사람이 이미 확정했거나 제외한 이미지는 건드리지 않는다.
+    """
+    skip = set(skip)
+    picked = [(path, slot.key) for slot in peropix.slots(source) if slot.key not in skip for path in slot.files]
+    stats = {"added": 0, "same": 0, "confirmed": 0}
+    wanted: dict[str, str] = {}     # 이미지 내용(해시) → 표정
+    for n, (path, key) in enumerate(picked, 1):
+        if stop and stop():
+            break
+        sha = sha256_file(path)
+        item = _find_item(state, sha)
+        if item is None or item.missing:
+            with path.open("rb") as fh:
+                status, _ = add_to_inbox(cfg, parts, path.name, fh, path.stat().st_size)
+        else:
+            status = "same"
+        stats["same" if status == "same" else "added"] += 1
+        if labels.get(key):
+            wanted[sha] = normalize_label(labels[key])
+        if progress:
+            progress(n, len(picked))
+    say(f"PeroPix 에서 가져옴: 새 그림 {stats['added']}장" + (f", 이미 있던 그림 {stats['same']}장" if stats["same"] else ""))
+    do_scan(cfg, state)
+
+    known = set(all_labels(cfg, state))
+    by_label: Counter[str] = Counter()
+    for sha, label in wanted.items():
+        item = _find_item(state, sha)
+        if item is None or item.status not in (STATUS_NEW, STATUS_AUTO):
+            continue
+        if label not in known:
+            state.custom_labels.append(label)
+            known.add(label)
+        item.label, item.status = label, STATUS_CONFIRMED
+        by_label[label] += 1
+    state.save()
+    stats["confirmed"] = sum(by_label.values())
+    if by_label:
+        say(f"슬롯으로 확정: {stats['confirmed']}장 (" + ", ".join(f"{l} {n}" for l, n in by_label.most_common()) + ")")
+    return stats
+
+
+def cmd_peropix(args: argparse.Namespace) -> int:
+    cfg, state = _open(args)
+    source = Path(args.folder).resolve()
+    if not source.is_dir():
+        say(f"폴더가 없습니다: {source}")
+        return 1
+    names = visible_labels(cfg, state)
+    labels = {slot.key: label for slot in peropix.slots(source) if (label := peropix.match_label(slot.name, names))}
+    do_peropix(cfg, state, source, inbox_parts(cfg, args.character, args.set), labels)
+    do_tag(cfg, state)
     return 0
 
 
@@ -780,6 +842,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("adopt-names", help="파일 이름이 표정 이름인 이미지를 그 표정으로 확정한다")
     p.add_argument("--all", action="store_true", help="표정 목록에 없는 이름도 새 표정으로 받아들인다")
     p.set_defaults(func=cmd_adopt_names)
+
+    p = sub.add_parser("peropix", help="PeroPix 폴더의 그림을 inbox 로 가져온다 (슬롯 이름이 표정 이름이면 그 표정으로 확정)")
+    p.add_argument("folder", help="그림이 든 폴더. 예: D:/PeroPix-App/gallery")
+    p.add_argument("--character", default="", help="넣을 캐릭터 (기본: 설정의 기본 캐릭터)")
+    p.add_argument("--set", default="", help="넣을 세트 (기본: 설정의 기본 세트)")
+    p.set_defaults(func=cmd_peropix)
 
     p = sub.add_parser("meta", help="이미지에 들어 있는 생성 정보(NovelAI 프롬프트 등)를 본다")
     p.add_argument("files", nargs="*", help="볼 이미지 파일. 비우면 프로젝트 전체를 요약한다")

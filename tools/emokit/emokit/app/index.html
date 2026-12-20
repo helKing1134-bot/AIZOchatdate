@@ -324,7 +324,7 @@ const confirmBox = (title, text, yes, danger) => dialog(title, h("p", { class: "
 const S = { home: null, status: null, route: "home", reviewLoaded: false, projectRoot: null };
 const PAGES = [
   ["home", "홈"], ["review", "검수"], ["build", "정리하기"], null,
-  ["labels", "표정 이름과 규칙"], ["codes", "번호"], ["tools", "확인 도구"], ["csv", "라벨 표 (CSV)"], ["github", "GitHub 올리기"], null,
+  ["peropix", "PeroPix 연결"], ["labels", "표정 이름과 규칙"], ["codes", "번호"], ["tools", "확인 도구"], ["csv", "라벨 표 (CSV)"], ["github", "GitHub 올리기"], null,
   ["settings", "설정"],
 ];
 
@@ -622,7 +622,8 @@ RENDER.home = async (page) => {
     h("div", { class: "rail4" },
       station(0, "이미지 넣기",
         [h("div", null, "inbox 에 ", b(st.inbox.files), "장"), st.inbox.new ? h("div", null, "그중 새로 들어온 이미지 ", b(st.inbox.new), "장") : null],
-        drop, h("div", { class: "row" }, h("button", { class: "btn small", type: "button", onclick: () => post("api/open", { which: "inbox" }).catch(fail) }, "inbox 폴더 열기"))),
+        drop, h("div", { class: "row" }, h("button", { class: "btn small", type: "button", onclick: () => post("api/open", { which: "inbox" }).catch(fail) }, "inbox 폴더 열기"),
+          h("button", { class: "btn small", type: "button", onclick: () => go("peropix") }, "PeroPix 에서 가져오기"))),
       station(1, "표정 판별",
         [h("div", null, "등록된 이미지 ", b(c.total), "장"), c.untagged || st.inbox.new ? h("div", null, "판별할 이미지 ", b(c.untagged + st.inbox.new), "장") : h("div", null, "모두 판별했습니다")],
         h("div", { class: "row" }, jobButton("새 이미지 판별하기", "prepare", {}, afterPrepare, primaryIf(next === 1))),
@@ -652,6 +653,93 @@ RENDER.home = async (page) => {
   }
 };
 function primaryIf(isNext) { return isNext ? "main" : ""; }
+
+/* PeroPix 연결 */
+const PERO_MANY = 300;     // 새 그림이 이보다 많은 폴더는 슬롯을 하나씩 고르게 한다
+RENDER.peropix = async (page) => {
+  const data = await get("api/peropix" + (S.peroFolder ? "?folder=" + encodeURIComponent(S.peroFolder) : ""));
+  const path = h("input", { type: "text", value: data.path, placeholder: "예: D:\\PeroPix-App", "aria-label": "PeroPix 폴더 경로" });
+  const connect = async () => {
+    try { await post("api/peropix/open", { path: path.value }); S.peroFolder = null; await show("peropix"); toast("PeroPix 와 이었습니다."); }
+    catch (err) { fail(err); }
+  };
+  const choose = async () => {
+    try { const r = await post("api/pick_folder", { initial: path.value || null }); if (r.path) { path.value = r.path; await connect(); } }
+    catch (err) { fail(err); }
+  };
+  add(page,
+    h("div", { class: "head" }, h("div", { class: "grow" }, h("h1", null, "PeroPix 연결"),
+      h("p", null, "PeroPix 에서 만든 그림을 가져와 표정을 정하고, emokit 표정 이름이 붙은 슬롯을 PeroPix 에 만듭니다."))),
+    h("h2", null, "PeroPix 폴더"),
+    h("div", { class: "pathrow" }, path,
+      h("button", { class: "btn", type: "button", onclick: choose }, "폴더 고르기"),
+      h("button", { class: "btn" + (data.connected ? "" : " main"), type: "button", onclick: connect }, "잇기")));
+  if (!data.connected) return add(page, h("p", { class: "say", style: "margin-top:10px" },
+    data.path ? "이 위치에서 PeroPix 를 찾지 못했습니다. 폴더를 옮겼다면 다시 골라 주세요." : "PeroPix.exe 나 PeroPix.bat 이 들어 있는 폴더를 고르세요."));
+
+  add(page, h("h2", null, "그림 가져오기"));
+  if (!data.folders.length) add(page, h("p", { class: "say" }, "PeroPix 의 갤러리와 출력 폴더에 아직 그림이 없습니다."));
+  else {
+    const folder = h("select", { "aria-label": "가져올 폴더" },
+      data.folders.map((f) => h("option", { value: f.path, selected: f.path === data.folder }, `${f.title} (${f.images}장)`)));
+    folder.addEventListener("change", () => { S.peroFolder = folder.value; show("peropix"); });
+    const axes = { character: ["캐릭터", data.default.character], set: ["세트", data.default.set] };
+    const place = {};
+    const placeRow = h("div", { class: "row" });
+    for (const [key, [name, usual]] of Object.entries(axes)) if (data.levels.includes(name)) {
+      place[key] = h("input", { type: "text", placeholder: `${name}: ${usual}`, "aria-label": name });
+      placeRow.append(place[key]);
+    }
+    const many = data.slots.reduce((n, s) => n + s.new, 0) > PERO_MANY;
+    const rows = data.slots.map((s) => ({
+      s, use: h("input", { type: "checkbox", checked: s.new > 0 && !many, "aria-label": "이 슬롯 가져오기" }),
+      label: h("select", { "aria-label": "표정" }, h("option", { value: "" }, "추측에 맡기기"),
+        data.labels.map((l) => h("option", { value: l, selected: l === s.label }, l)),
+        s.name && !s.label ? h("option", { value: s.name }, `새 표정 '${s.name}' 만들기`) : null),
+    }));
+    const after = async (job) => {
+      const r = job.result || {};
+      if (!job.ok) return show("peropix");
+      toast(`새 그림 ${r.added}장을 가져왔습니다.` + (r.confirmed ? ` ${r.confirmed}장은 표정을 확정했습니다.` : "") + (r.waiting ? " 나머지는 검수 화면에서 정하세요." : ""));
+      go(r.waiting ? "review" : "build");
+    };
+    const take = jobButton("", "peropix", () => ({
+      folder: data.folder, character: place.character ? place.character.value : "", set: place.set ? place.set.value : "",
+      labels: Object.fromEntries(rows.filter((r) => r.label.value).map((r) => [r.s.key, r.label.value])),
+      skip: rows.filter((r) => !r.use.checked).map((r) => r.s.key),
+    }), after, "main");
+    const count = () => {
+      const used = rows.filter((r) => r.use.checked);
+      take.textContent = `새 그림 ${used.reduce((n, r) => n + r.s.new, 0)}장 가져오기`;
+      take.dataset.off = used.length ? "" : "1"; syncBusy();
+    };
+    const body = h("tbody", null, rows.map((r) => {
+      r.use.addEventListener("change", count);
+      return h("tr", null, h("td", null, r.use), h("td", null, cap(r.s.number)), h("td", null, r.s.name || h("span", { class: "hint" }, "이름 없음")),
+        h("td", { class: "r num" }, r.s.images), h("td", { class: "r num" }, r.s.new || "·"), h("td", null, r.label));
+    }));
+    add(page,
+      h("div", { class: "field" }, h("label", null, "가져올 폴더"), folder),
+      h("div", { class: "field" }, h("label", null, "넣을 곳"), placeRow, h("span", { class: "hint" }, "비워 두면 흐리게 적힌 기본값으로 들어갑니다.")),
+      many ? h("div", { class: "note warn" }, "그림이 많은 폴더입니다. 가져올 슬롯만 골라 주세요. 고른 그림만 담은 갤러리 폴더를 쓰면 더 빠릅니다.") : null,
+      h("div", { class: "tablewrap" }, h("table", null, h("thead", null, h("tr", null, ["", "슬롯", "슬롯 이름"].map((x) => h("th", null, x)),
+        ["그림", "새 그림"].map((x) => h("th", { class: "r" }, x)), h("th", null, "표정"))), body)),
+      h("p", { class: "hint", style: "margin:8px 0 12px" }, "표정을 고른 슬롯의 그림은 그 표정으로 확정합니다. '추측에 맡기기'는 지금처럼 판별한 뒤 검수 화면에서 정합니다. PeroPix 의 원본은 그대로 둡니다."),
+      h("div", { class: "row" }, take));
+    count();
+  }
+
+  const makeSet = async () => {
+    try {
+      const r = await post("api/peropix/slot_set");
+      toast((r.added ? `'${r.name}' 슬롯 세트에 표정 ${r.added}개를 넣었습니다.` : `'${r.name}' 슬롯 세트에 이미 모든 표정이 있습니다.`) + " PeroPix 의 Slot Set 목록에서 고르세요.");
+    } catch (err) { fail(err); }
+  };
+  add(page, h("h2", null, "표정 슬롯 만들기"),
+    h("p", { class: "say" }, `emokit 표정 ${data.labels.length}개의 이름이 붙은 슬롯 세트를 PeroPix 에 만듭니다. 이 슬롯으로 만든 그림은 파일 이름에 표정이 들어가서, 가져올 때 표정이 저절로 정해집니다.`),
+    h("p", { class: "say" }, "슬롯에 들어갈 태그는 PeroPix 에서 채워 주세요. 이미 만든 세트가 있으면 적어 둔 태그는 그대로 두고 빠진 표정만 더합니다."),
+    h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: makeSet }, "슬롯 세트 만들기")));
+};
 
 /* 정리하기 */
 RENDER.build = async (page) => {

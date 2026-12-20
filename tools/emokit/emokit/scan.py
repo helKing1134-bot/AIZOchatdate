@@ -5,9 +5,11 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import os
+import secrets
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import BinaryIO
 
 from PIL import Image
 
@@ -50,6 +52,51 @@ def infer_axes(cfg: Config, rel: str) -> tuple[str, str]:
     for level, name in zip(cfg.inbox_levels, dirs):
         axes[level] = sanitize_component(name)
     return axes["character"], axes["set"]
+
+
+def inbox_parts(cfg: Config, character: str = "", set_name: str = "") -> list[str]:
+    """그 캐릭터·세트로 분류되려면 inbox 의 어느 폴더에 넣어야 하는지(infer_axes 의 반대). 둘 다 비우면 inbox 바로 아래."""
+    given = {"character": character.strip(), "set": set_name.strip()}
+    if not any(given.values()):
+        return []
+    default = {"character": cfg.default_character, "set": cfg.default_set}
+    return [sanitize_component(given[level] or default[level]) for level in cfg.inbox_levels]
+
+
+def add_to_inbox(cfg: Config, parts: list[str], name: str, stream: BinaryIO, length: int) -> tuple[str, str]:
+    """inbox/<parts> 에 이미지 파일을 추가한다. 이미 있는 파일은 덮어쓰지 않는다.
+
+    (결과, inbox 기준 경로)를 돌려준다. 결과: added | same(같은 파일이 이미 있음) | renamed(이름이 겹쳐 뒤에 숫자를 붙임)
+    """
+    stem, _, ext = name.rpartition(".")
+    dest_dir = cfg.inbox_dir.joinpath(*parts)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    tmp = dest_dir / f".emokit-upload-{secrets.token_hex(6)}"
+    digest = hashlib.sha256()
+    left = length
+    try:
+        with tmp.open("wb") as fh:
+            while left > 0:
+                chunk = stream.read(min(1 << 20, left))
+                if not chunk:
+                    raise EOFError("파일을 끝까지 받지 못했습니다.")
+                fh.write(chunk)
+                digest.update(chunk)
+                left -= len(chunk)
+        target = dest_dir / name
+        status, n = "added", 2
+        while target.exists():
+            if target.is_file() and sha256_file(target) == digest.hexdigest():
+                status = "same"
+                break
+            target = dest_dir / f"{stem}_{n}.{ext}"
+            status = "renamed"
+            n += 1
+        if status != "same":
+            os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return status, target.relative_to(cfg.inbox_dir).as_posix()
 
 
 def _walk(inbox: Path) -> list[Path]:

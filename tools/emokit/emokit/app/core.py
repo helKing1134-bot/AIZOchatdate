@@ -9,17 +9,16 @@ from __future__ import annotations
 import csv
 import dataclasses
 import fnmatch
-import hashlib
+import functools
 import os
 import re
-import secrets
 import threading
 import time
 from collections import Counter
 from pathlib import Path
 from typing import Any, BinaryIO, Callable
 
-from .. import __version__, cli
+from .. import __version__, cli, peropix
 from ..build import make_plan
 from ..classify import all_labels, needs_review, visible_labels
 from ..codes import CodeLock, full_key
@@ -27,7 +26,7 @@ from ..config import CONFIG_NAME, DESCRIPTION_MAX, LABEL_KINDS, Config, ConfigEr
 from ..hosting import resolve_base_url
 from ..naming import normalize_ext, normalize_label, sanitize_component
 from ..review.server import ApiError, ReviewApp
-from ..scan import IMAGE_EXTS, _walk, sha256_file
+from ..scan import IMAGE_EXTS, _walk, add_to_inbox, inbox_parts, sha256_file
 from ..state import (
     STATUS_AUTO, STATUS_CONFIRMED, STATUS_EXCLUDED, STATUS_NEW, State, atomic_write_json, read_json,
 )
@@ -210,6 +209,25 @@ def forget_project(path: str) -> None:
         atomic_write_json(recent_path(), items)
     except OSError:
         pass
+
+
+def peropix_path() -> Path:
+    return model_home() / "app-peropix.json"
+
+
+def load_peropix() -> dict[str, str]:
+    """마지막에 이은 PeroPix 폴더(path)와, 화면에서 처음에 골라 둘 하위 폴더(folder)."""
+    try:
+        data = read_json(peropix_path(), {})
+    except (OSError, ValueError):
+        data = {}
+    return {key: str(data.get(key) or "") for key in ("path", "folder")}
+
+
+@functools.lru_cache(maxsize=20000)
+def _content(path: Path, size: int, mtime_ns: int) -> str:
+    """파일 내용의 해시. 크기와 고친 시각이 그대로면 다시 읽지 않는다."""
+    return sha256_file(path)
 
 
 # ── 열린 프로젝트 ─────────────────────────────────────────────────
@@ -773,35 +791,67 @@ class AppCore:
         parts = [sanitize_component(p) for p in str(folder or "").replace("\\", "/").split("/") if p.strip()]
         if len(parts) > max(len(cfg.inbox_levels), 0):
             raise ApiError(400, "폴더 단계가 설정(inbox 안 폴더의 뜻)보다 깊습니다.")
-        dest_dir = cfg.inbox_dir.joinpath(*parts)
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        tmp = dest_dir / f".emokit-upload-{secrets.token_hex(6)}"
-        digest = hashlib.sha256()
-        left = length
         try:
-            with tmp.open("wb") as fh:
-                while left > 0:
-                    chunk = stream.read(min(1 << 20, left))
-                    if not chunk:
-                        raise ApiError(400, "파일을 끝까지 받지 못했습니다.")
-                    fh.write(chunk)
-                    digest.update(chunk)
-                    left -= len(chunk)
-            sha = digest.hexdigest()
-            target = dest_dir / f"{stem}.{ext}"
-            n = 2
-            status = "added"
-            while target.exists():
-                if target.is_file() and sha256_file(target) == sha:
-                    tmp.unlink(missing_ok=True)
-                    return {"status": "same", "file": target.relative_to(cfg.inbox_dir).as_posix()}
-                target = dest_dir / f"{stem}_{n}.{ext}"
-                status = "renamed"
-                n += 1
-            os.replace(tmp, target)
-        finally:
-            tmp.unlink(missing_ok=True)
-        return {"status": status, "file": target.relative_to(cfg.inbox_dir).as_posix()}
+            status, file = add_to_inbox(cfg, parts, f"{stem}.{ext}", stream, length)
+        except EOFError as exc:
+            raise ApiError(400, str(exc)) from None
+        return {"status": status, "file": file}
+
+    # ── PeroPix ──
+    def open_peropix(self, path: str, folder: str = "") -> dict[str, Any]:
+        """이을 PeroPix 폴더를 정하고 기억한다. folder 는 화면에서 처음에 골라 둘 하위 폴더."""
+        raw = str(path or "").strip().strip('"')
+        root = peropix.find_root(Path(raw)) if raw else None
+        if root is None:
+            raise ApiError(404, "PeroPix 폴더가 아닙니다. PeroPix.exe 나 PeroPix.bat 이 들어 있는 폴더를 골라 주세요.")
+        atomic_write_json(peropix_path(), {"path": str(root), "folder": str(folder or "")})
+        return {"path": str(root)}
+
+    def peropix_root(self) -> Path | None:
+        path = load_peropix()["path"]
+        return peropix.find_root(Path(path)) if path else None
+
+    def peropix(self, folder: str = "") -> dict[str, Any]:
+        """'PeroPix 연결' 화면에 보일 것: 그림이 든 폴더들과, 고른 폴더의 슬롯별 그림 수와 표정."""
+        s = self.ready()
+        root = self.peropix_root()
+        if root is None:
+            return {"connected": False, "path": load_peropix()["path"]}
+        with s.lock:
+            cfg, state = s.cfg, s.state
+            assert cfg is not None and state is not None
+            names = visible_labels(cfg, state)
+            have = {item.sha256 for item in state.items.values() if not item.missing}
+        found = peropix.folders(root)
+        paths = [f["path"] for f in found]
+        folder = next((f for f in (folder, load_peropix()["folder"], *paths) if f in paths), "")
+        sizes = {entry[0] for entry in read_json(cfg.cache_dir / "hashes.json", {}).values()}
+
+        def is_new(path: Path) -> bool:
+            # 이름은 바뀌었을 수 있으므로 내용으로 가린다. 크기가 같은 파일만 읽으면 되니 큰 폴더도 빠르다.
+            st = path.stat()
+            return st.st_size not in sizes or _content(path, st.st_size, st.st_mtime_ns) not in have
+
+        slots = [{
+            "key": slot.key, "number": slot.number, "name": slot.name, "images": len(slot.files),
+            "new": sum(map(is_new, slot.files)),
+            "label": peropix.match_label(slot.name, names) or "",
+        } for slot in (peropix.slots(root / folder) if folder else [])]
+        inbox = self.inbox_folders()
+        return {"connected": True, "path": str(root), "folders": found, "folder": folder, "slots": slots,
+                "labels": names, "levels": inbox["levels"], "default": inbox["default"]}
+
+    def make_slot_set(self) -> dict[str, Any]:
+        s = self.ready()
+        root = self.peropix_root()
+        if root is None:
+            raise ApiError(409, "PeroPix 폴더를 먼저 이어 주세요.")
+        with s.lock:
+            assert s.cfg is not None and s.state is not None
+            try:
+                return peropix.write_slot_set(root, s.cfg, visible_labels(s.cfg, s.state))
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                raise ApiError(500, f"슬롯 세트를 쓰지 못했습니다: {exc}") from None
 
     # ── 바깥 프로그램 ──
     def _target(self, which: str) -> Path:
@@ -980,6 +1030,14 @@ def job_adopt(job: Job, root: Path, params: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "adopted": n}
 
 
+def job_peropix(job: Job, root: Path, params: dict[str, Any]) -> dict[str, Any]:
+    cfg, state = _fresh(root)
+    got = cli.do_peropix(cfg, state, Path(params["source"]), params["parts"], params["labels"], params["skip"],
+                         progress=job.progress_cb("그림 복사"), stop=job.should_stop)
+    stats = cli.do_tag(cfg, state, progress=job.progress_cb("표정 판별"), stop=job.should_stop)
+    return {"ok": not stats.get("stopped"), **_summary(cfg, state), **got}
+
+
 def job_meta(job: Job, root: Path, params: dict[str, Any]) -> dict[str, Any]:
     cfg, state = _fresh(root)
     return cli.do_meta_summary(cfg, state)
@@ -1042,6 +1100,7 @@ JOBS: dict[str, tuple[str, Callable[[Job, Path, dict[str, Any]], dict[str, Any]]
     "preview": ("모아 보기 만들기", job_preview, True),
     "eval": ("정확도 재기", job_eval, False),
     "adopt": ("파일 이름으로 확정", job_adopt, False),
+    "peropix": ("PeroPix 에서 가져오기", job_peropix, True),
     "meta": ("생성 정보 요약", job_meta, False),
     "meta_hosting": ("호스팅 사본의 생성 정보 점검", job_meta_hosting, False),
     "check": ("번호 표와 호스팅 폴더 점검", job_check, False),
@@ -1088,6 +1147,18 @@ def _check_import(core: AppCore, params: dict[str, Any]) -> None:
         raise ApiError(400, "CSV 파일이 아닙니다.")
 
 
+def _check_peropix(core: AppCore, params: dict[str, Any]) -> None:
+    cfg, root = core.ready().cfg, core.peropix_root()
+    source = peropix.source_dir(root, str(params.get("folder") or "")) if root else None
+    labels, skip = params.get("labels") or {}, params.get("skip") or []
+    if source is None or not isinstance(labels, dict) or not isinstance(skip, list):
+        raise ApiError(400, "가져올 PeroPix 폴더를 찾지 못했습니다. 화면에서 다시 골라 주세요.")
+    params["source"] = str(source)
+    params["parts"] = inbox_parts(cfg, str(params.get("character") or ""), str(params.get("set") or ""))
+    params["labels"] = {str(key): str(label) for key, label in labels.items() if normalize_label(str(label or ""))}
+    params["skip"] = [str(key) for key in skip]
+
+
 PRECHECK: dict[str, Callable[[AppCore, dict[str, Any]], None]] = {
-    "rewidth": _check_rewidth, "rename_label": _check_rename, "import_labels": _check_import,
+    "rewidth": _check_rewidth, "rename_label": _check_rename, "import_labels": _check_import, "peropix": _check_peropix,
 }

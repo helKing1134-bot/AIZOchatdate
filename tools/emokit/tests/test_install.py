@@ -44,7 +44,7 @@ def test_app_reloads_its_own_source_when_an_old_copy_shadows_it(tmp_path):
 
         sys.path = [p for p in sys.path if Path(p or ".").resolve() != SRC.parent]
         sys.path.insert(0, OLD)
-        sys.meta_path.append(Editable())
+        sys.meta_path.insert(0, Editable())               # 이 PC 에 진짜로 설치된 emokit 보다 먼저 찾게 한다
         import emokit
         assert emokit.__file__.startswith(OLD), emokit.__file__
         import emokit.app as app
