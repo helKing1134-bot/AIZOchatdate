@@ -49,6 +49,12 @@ class ReviewApp:
         self.thumb_lock = threading.Lock()
         self.finished = threading.Event()
 
+    def replace(self, cfg: Config, state: State) -> None:
+        """앱에서: 다른 작업이 파일을 바꾼 뒤 새로 읽은 설정과 상태로 바꿔 끼운다."""
+        with self.lock:
+            self.cfg = cfg
+            self.state = state
+
     # ── 조회 ──
     def item_json(self, item: Item, ctx: PromptContext | None = None) -> dict[str, Any]:
         name = Path(item.sources[0]).name if item.sources else (Path(item.library_rel).name if item.library_rel else item.id)
@@ -256,6 +262,11 @@ def _index_html() -> str:
     return resources.files("emokit.review").joinpath("index.html").read_text(encoding="utf-8")
 
 
+def index_page(token: str, app_mode: bool = False) -> str:
+    """검수 화면 HTML. app_mode 면 emokit 앱 창 안에 들어가는 모양(완료 버튼이 '정리하기'로 이어짐)."""
+    return _index_html().replace("__EMOKIT_TOKEN__", token).replace("__EMOKIT_APP__", "1" if app_mode else "0")
+
+
 def make_handler(app: ReviewApp, token: str) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         server_version = "emokit"
@@ -298,7 +309,7 @@ def make_handler(app: ReviewApp, token: str) -> type[BaseHTTPRequestHandler]:
                 return self._json(403, {"error": "주소가 올바르지 않습니다. 콘솔에 표시된 주소로 다시 열어 주세요."})
             try:
                 if url.path == "/":
-                    html = _index_html().replace("__EMOKIT_TOKEN__", token)
+                    html = index_page(token)
                     return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
                 if url.path == "/api/state":
                     return self._json(200, app.snapshot())

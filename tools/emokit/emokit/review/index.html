@@ -187,6 +187,7 @@ button { cursor: pointer; }
 <script>
 "use strict";
 const TOKEN = "__EMOKIT_TOKEN__";
+const APP = "__EMOKIT_APP__" === "1";   // emokit 앱 창 안에 들어가 있는가
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const KEYS = ["1","2","3","4","5","6","7","8","9","0"];
@@ -210,7 +211,7 @@ function absorb(data, replaceAll) {
   if (data.labels) S.labels = data.labels;
 }
 async function load() {
-  const res = await fetch("/api/state?t=" + encodeURIComponent(TOKEN));
+  const res = await fetch("api/state?t=" + encodeURIComponent(TOKEN));
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || "불러오지 못했습니다.");
   absorb(data, true);
@@ -292,7 +293,7 @@ function chipFor(it) {
   const pct = Math.round(it.auto_score * 100) + "%";
   return it.needs_review ? ["c-ask", "? " + it.auto_label, pct] : ["c-auto", it.auto_label, pct];
 }
-const thumbUrl = (it) => "/thumb/" + it.id + "?t=" + encodeURIComponent(TOKEN) + (S.face && it.has_face ? "&face=1" : "");
+const thumbUrl = (it) => "thumb/" + it.id + "?t=" + encodeURIComponent(TOKEN) + (S.face && it.has_face ? "&face=1" : "");
 function tileFor(it) {
   let t = S.tiles.get(it.id);
   if (!t) {
@@ -321,7 +322,7 @@ function renderGrid() {
   if (!list.length) {
     const e = el("div", "empty");
     const total = S.items.size;
-    if (!total) e.append(el("b", null, "아직 이미지가 없습니다"), "inbox 폴더에 이미지를 넣고 emokit run 을 다시 실행하세요.");
+    if (!total) e.append(el("b", null, "아직 이미지가 없습니다"), APP ? "홈에서 이미지를 넣고 '판별하기'를 누르세요." : "inbox 폴더에 이미지를 넣고 emokit run 을 다시 실행하세요.");
     else if (S.view === "review") e.append(el("b", null, "검수가 필요한 이미지가 없습니다"), "'아직 확정 안 함' 보기에서 추천을 확인하거나, 위의 '확신 높은 추천 모두 확정'을 누르세요.");
     else e.append(el("b", null, "이 조건에 맞는 이미지가 없습니다"), "왼쪽에서 다른 보기나 조건을 고르세요.");
     frag.append(e);
@@ -350,7 +351,7 @@ function renderDetail() {
   if (!ids.length) { d.append(el("h2", null, "선택한 이미지"), el("p", "hint", "이미지를 눌러 고르세요. Ctrl 을 누른 채 누르면 여러 장, Shift 를 누른 채 누르면 사이의 이미지가 모두 선택됩니다.")); return; }
   const it = S.items.get(S.focus && S.sel.has(S.focus) ? S.focus : ids[0]);
   d.append(el("h2", null, ids.length > 1 ? ids.length + "장 선택함" : "선택한 이미지"));
-  const big = el("div", "big"); const img = el("img"); img.alt = it.name; img.src = "/full/" + it.id + "?t=" + encodeURIComponent(TOKEN); big.append(img);
+  const big = el("div", "big"); const img = el("img"); img.alt = it.name; img.src = "full/" + it.id + "?t=" + encodeURIComponent(TOKEN); big.append(img);
   big.addEventListener("click", () => openOver(it.id)); big.style.cursor = "zoom-in"; d.append(big);
   d.append(el("p", "fname", it.name), el("p", "meta num", it.width + " × " + it.height + " " + it.ext + (it.animated ? " (움직이는 이미지)" : "")));
   if (it.alts && it.alts.length) {
@@ -380,7 +381,7 @@ function renderDetail() {
   const ci = el("input"); ci.setAttribute("list", "charList"); ci.value = it.character; ci.setAttribute("aria-label", "캐릭터");
   const si = el("input"); si.setAttribute("list", "setList"); si.value = it.set_name; si.setAttribute("aria-label", "세트");
   const ok = el("button", "btn", ids.length > 1 ? ids.length + "장에 적용" : "적용"); ok.type = "button";
-  ok.addEventListener("click", () => act("/api/axes", { ids, character: ci.value, set_name: si.value }, ids, "캐릭터와 세트를 바꿨습니다"));
+  ok.addEventListener("click", () => act("api/axes", { ids, character: ci.value, set_name: si.value }, ids, "캐릭터와 세트를 바꿨습니다"));
   box.append(ci, si, ok); d.append(box);
 }
 
@@ -478,25 +479,25 @@ async function act(path, body, ids, doneText) {
   toast(doneText, before);
 }
 const selIds = () => [...S.sel];
-function applyLabel(label) { const ids = selIds(); if (!ids.length) return toast("먼저 이미지를 고르세요."); act("/api/label", { ids, label }, ids, ids.length + "장을 '" + label + "'(으)로 확정했습니다"); }
-function acceptSel() { const ids = selIds().filter((id) => { const it = S.items.get(id); return (it.status === "new" || it.status === "auto") && it.auto_label; }); if (!ids.length) return toast("추천된 표정이 있는 미확정 이미지를 고르세요."); act("/api/accept", { ids }, ids, ids.length + "장을 추천대로 확정했습니다"); }
-function excludeSel() { const ids = selIds(); if (!ids.length) return toast("먼저 이미지를 고르세요."); const value = !ids.every((id) => S.items.get(id).status === "excluded"); act("/api/exclude", { ids, value }, ids, ids.length + (value ? "장을 제외했습니다" : "장의 제외를 풀었습니다")); }
-function resetSel() { const ids = selIds().filter((id) => { const s = S.items.get(id).status; return s === "confirmed" || s === "excluded"; }); if (!ids.length) return toast("확정했거나 제외한 이미지를 고르세요."); act("/api/reset", { ids }, ids, ids.length + "장의 확정을 취소했습니다"); }
-async function addLabel(name) { try { absorb(await call("/api/add_label", { name })); render(); toast("표정 '" + name + "'을(를) 추가했습니다"); } catch (err) { toast(err.message, null, true); } }
+function applyLabel(label) { const ids = selIds(); if (!ids.length) return toast("먼저 이미지를 고르세요."); act("api/label", { ids, label }, ids, ids.length + "장을 '" + label + "'(으)로 확정했습니다"); }
+function acceptSel() { const ids = selIds().filter((id) => { const it = S.items.get(id); return (it.status === "new" || it.status === "auto") && it.auto_label; }); if (!ids.length) return toast("추천된 표정이 있는 미확정 이미지를 고르세요."); act("api/accept", { ids }, ids, ids.length + "장을 추천대로 확정했습니다"); }
+function excludeSel() { const ids = selIds(); if (!ids.length) return toast("먼저 이미지를 고르세요."); const value = !ids.every((id) => S.items.get(id).status === "excluded"); act("api/exclude", { ids, value }, ids, ids.length + (value ? "장을 제외했습니다" : "장의 제외를 풀었습니다")); }
+function resetSel() { const ids = selIds().filter((id) => { const s = S.items.get(id).status; return s === "confirmed" || s === "excluded"; }); if (!ids.length) return toast("확정했거나 제외한 이미지를 고르세요."); act("api/reset", { ids }, ids, ids.length + "장의 확정을 취소했습니다"); }
+async function addLabel(name) { try { absorb(await call("api/add_label", { name })); render(); toast("표정 '" + name + "'을(를) 추가했습니다"); } catch (err) { toast(err.message, null, true); } }
 
 $("toastUndo").addEventListener("click", async () => {
   if (!S.undo) return; const items = S.undo; S.undo = null;
-  try { absorb(await call("/api/restore", { items })); S.sel = new Set(items.map((r) => r.id)); S.focus = items[0].id; S.anchor = S.focus;
+  try { absorb(await call("api/restore", { items })); S.sel = new Set(items.map((r) => r.id)); S.focus = items[0].id; S.anchor = S.focus;
     if (!visible().some((it) => S.sel.has(it.id))) S.view = "all"; render(); toast("되돌렸습니다"); }
   catch (err) { toast(err.message, null, true); }
 });
 $("btnConfident").addEventListener("click", () => {
   const ids = all().filter((it) => it.status === "auto" && it.auto_label && !it.needs_review).map((it) => it.id);
   if (!ids.length) return toast("한꺼번에 확정할 추천이 없습니다.");
-  act("/api/accept", { ids }, ids, "확신 높은 추천 " + ids.length + "장을 확정했습니다");
+  act("api/accept", { ids }, ids, "확신 높은 추천 " + ids.length + "장을 확정했습니다");
 });
 $("btnResuggest").addEventListener("click", async () => {
-  try { const data = await call("/api/resuggest"); absorb(data, true); clearSel(); render();
+  try { const data = await call("api/resuggest"); absorb(data, true); clearSel(); render();
     toast("확정한 " + data.stats.examples + "장을 본보기로 " + data.stats.classified + "장을 다시 추천했습니다"); }
   catch (err) { toast(err.message, null, true); }
 });
@@ -506,10 +507,24 @@ $("btnFinish").addEventListener("click", async () => {
   if (pending && !finishArmed) {
     finishArmed = true; $("btnFinish").textContent = "확정 안 한 " + pending + "장을 두고 닫기";
     toast("아직 확정하지 않은 이미지가 " + pending + "장 있습니다. 확정한 것만 정리됩니다. 그래도 닫으려면 한 번 더 누르세요.");
-    setTimeout(() => { finishArmed = false; $("btnFinish").textContent = "완료하고 닫기"; }, 8000); return;
+    setTimeout(() => { finishArmed = false; $("btnFinish").textContent = FINISH_TEXT; }, 8000); return;
   }
-  try { await call("/api/finish"); $("done").classList.add("on"); } catch (err) { toast(err.message, null, true); }
+  try {
+    await call("api/finish");
+    if (APP) { finishArmed = false; $("btnFinish").textContent = FINISH_TEXT; parent.postMessage({ type: "emokit:review-done" }, location.origin); }
+    else $("done").classList.add("on");
+  } catch (err) { toast(err.message, null, true); }
 });
+const FINISH_TEXT = APP ? "검수 마치고 정리하기" : "완료하고 닫기";
+$("btnFinish").textContent = FINISH_TEXT;
+if (APP) {
+  $("btnFinish").title = "확정한 이미지만 정리 화면으로 넘어갑니다";
+  // 앱이 다른 작업(판별 등)을 마치면 새 상태를 다시 읽는다
+  window.addEventListener("message", (e) => {
+    if (e.origin !== location.origin || !e.data) return;
+    if (e.data.type === "emokit:reload") load().catch((err) => toast(err.message, null, true));
+  });
+}
 $("optGroup").addEventListener("change", (e) => { S.group = e.target.checked; renderGrid(); });
 $("optFace").addEventListener("change", (e) => {
   S.face = e.target.checked;
@@ -517,7 +532,7 @@ $("optFace").addEventListener("change", (e) => {
 });
 $("optSize").addEventListener("input", (e) => document.documentElement.style.setProperty("--tile", e.target.value + "px"));
 
-function openOver(id) { $("overImg").src = "/full/" + id + "?t=" + encodeURIComponent(TOKEN); $("over").classList.add("on"); }
+function openOver(id) { $("overImg").src = "full/" + id + "?t=" + encodeURIComponent(TOKEN); $("over").classList.add("on"); }
 function closeOver() { $("over").classList.remove("on"); }
 $("over").addEventListener("click", closeOver);
 
@@ -540,6 +555,10 @@ document.addEventListener("keydown", (e) => {
   else if (k === "Escape") { clearSel(); refreshSel(); }
   else { const i = KEYS.indexOf(k); if (i >= 0 && S.labels[i]) { e.preventDefault(); applyLabel(S.labels[i]); } }
 });
+
+// 화면에 파일을 떨어뜨렸을 때 창이 그 파일로 넘어가 버리지 않게
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => e.preventDefault());
 
 load().catch((err) => toast(err.message, null, true));
 </script>

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "emokit"
-version = "0.3.0"
+version = "0.4.0"
 description = "챗봇 표정 이미지 정리기: 표정 판별, 이름과 번호 부여, 호스팅 사본과 프롬프트 문구 생성"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -21,11 +21,14 @@ dev = ["pytest>=7"]
 [project.scripts]
 emokit = "emokit.cli:main"
 
+[project.gui-scripts]
+emokit-app = "emokit.app:main"     # 콘솔 창 없이 앱 창을 연다
+
 [tool.setuptools.packages.find]
 include = ["emokit*"]
 
 [tool.setuptools.package-data]
-emokit = ["review/*.html"]
+emokit = ["review/*.html", "app/*.html", "app/*.ico"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

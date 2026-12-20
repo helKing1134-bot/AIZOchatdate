@@ -416,8 +416,14 @@ def make_tagger(cfg: Config, log: Log = print) -> Tagger:
     return WDTagger(cfg, log)
 
 
-def tag_all(cfg: Config, state: State, tagger: Tagger, force: bool = False, log: Log = print) -> dict[str, int]:
-    """아직 태그가 없는 항목(또는 다른 모델로 태그한 항목)에 태그를 붙인다."""
+def tag_all(cfg: Config, state: State, tagger: Tagger, force: bool = False, log: Log = print,
+            progress: Callable[[int, int], None] | None = None,
+            stop: Callable[[], bool] | None = None) -> dict[str, int]:
+    """아직 태그가 없는 항목(또는 다른 모델로 태그한 항목)에 태그를 붙인다.
+
+    progress(끝낸 장수, 전체 장수) 는 묶음마다 불린다. stop() 이 True 를 돌려주면
+    다음 묶음 전에 멈추고(지금까지 한 것은 저장), stats["stopped"] = 1 로 알린다.
+    """
     todo = []
     for item in state.live():
         if item.status == STATUS_EXCLUDED:
@@ -428,10 +434,16 @@ def tag_all(cfg: Config, state: State, tagger: Tagger, force: bool = False, log:
         if path is None:
             continue
         todo.append((item, path))
-    stats = {"tagged": 0, "failed": 0, "no_face": 0}
+    stats = {"tagged": 0, "failed": 0, "no_face": 0, "stopped": 0}
     size = max(1, getattr(tagger, "batch_size", 16))
     wants_face = getattr(tagger, "detector", None) is not None
+    if progress:
+        progress(0, len(todo))
     for start in range(0, len(todo), size):
+        if stop is not None and stop():
+            stats["stopped"] = 1
+            state.save()
+            break
         chunk = todo[start:start + size]
         results = tagger.tag_images([p for _, p in chunk])
         for (item, path), res in zip(chunk, results):
@@ -449,6 +461,8 @@ def tag_all(cfg: Config, state: State, tagger: Tagger, force: bool = False, log:
             if wants_face and res.face is None:
                 stats["no_face"] += 1
         done = min(start + size, len(todo))
+        if progress:
+            progress(done, len(todo))
         if (start // size) % 5 == 4 or done == len(todo):
             log(f"  판별 {done}/{len(todo)}")
             state.save()

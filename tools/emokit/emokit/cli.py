@@ -6,7 +6,10 @@ import argparse
 import csv
 import shutil
 import sys
+import threading
 from collections import Counter
+from contextlib import contextmanager
+from dataclasses import asdict
 from importlib import resources
 from pathlib import Path
 
@@ -29,8 +32,27 @@ from .state import (
 from .tagger import TaggerError, expected_name, make_tagger, tag_all
 
 
+_out = threading.local()
+
+
 def say(text: str = "") -> None:
-    print(text, flush=True)
+    """명령 창에 한 줄 쓴다. 앱에서 실행할 때는 그 작업의 기록으로 들어간다."""
+    sink = getattr(_out, "sink", None)
+    if sink is not None:
+        sink(str(text))
+    else:
+        print(text, flush=True)
+
+
+@contextmanager
+def capture(sink):
+    """이 스레드에서 say() 로 쓰는 글을 sink 로 보낸다 (앱의 작업 기록용)."""
+    previous = getattr(_out, "sink", None)
+    _out.sink = sink
+    try:
+        yield
+    finally:
+        _out.sink = previous
 
 
 def _utf8_console() -> None:
@@ -57,10 +79,13 @@ def _open(args: argparse.Namespace) -> tuple[Config, State]:
 
 # ── init ──────────────────────────────────────────────────────────
 def cmd_init(args: argparse.Namespace) -> int:
-    root = Path(args.path).resolve()
+    return do_init(Path(args.path).resolve(), args.name)
+
+
+def do_init(root: Path, name: str | None = None, hint: bool = True) -> int:
     root.mkdir(parents=True, exist_ok=True)
     cfg_path = root / CONFIG_NAME
-    name = args.name or root.name
+    name = name or root.name
     if cfg_path.exists():
         say(f"이미 설정 파일이 있어 그대로 둡니다: {cfg_path}")
     else:
@@ -79,6 +104,8 @@ def cmd_init(args: argparse.Namespace) -> int:
         say("폴더를 만들었습니다:")
         for m in made:
             say(f"  {m}/")
+    if not hint:
+        return 0
     say()
     say("다음 순서")
     say(f"  1. 이미지를 {cfg.inbox}/ 에 넣습니다. ({cfg.inbox}/<캐릭터>/<세트>/ 처럼 폴더를 나눠도 됩니다)")
@@ -118,9 +145,11 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
 
 # ── tag / relabel ─────────────────────────────────────────────────
-def do_tag(cfg: Config, state: State, force: bool = False) -> None:
+def do_tag(cfg: Config, state: State, force: bool = False, progress=None, stop=None) -> dict[str, int]:
+    """progress(끝낸 장수, 전체 장수), stop() → True 면 다음 묶음 전에 멈춘다 (앱에서 씀)."""
     want = expected_name(cfg)
     pending = [i for i in state.live() if i.status != STATUS_EXCLUDED and (force or i.tagger != want)]
+    stats = {"tagged": 0, "failed": 0, "no_face": 0, "stopped": 0}
     if pending:
         say("표정 판별 준비 중…")
         tagger = make_tagger(cfg, say)
@@ -131,11 +160,14 @@ def do_tag(cfg: Config, state: State, force: bool = False) -> None:
         todo = sum(1 for i in pending if force or i.tagger != tagger.name)
         if todo:
             say(f"  대상 {todo}장")
-        stats = tag_all(cfg, state, tagger, force=force, log=say)
+        stats = tag_all(cfg, state, tagger, force=force, log=say, progress=progress, stop=stop)
         say(f"판별: {stats['tagged']}장 완료" + (f", {stats['failed']}장 실패" if stats["failed"] else ""))
         if stats["no_face"]:
             say(f"  얼굴을 찾지 못한 {stats['no_face']}장은 전체 그림만으로 판별했습니다.")
+        if stats.get("stopped"):
+            say("판별을 중간에 멈췄습니다. 판별한 이미지까지는 저장되어 있고, 다시 실행하면 나머지만 판별합니다.")
     do_relabel(cfg, state)
+    return stats
 
 
 def do_relabel(cfg: Config, state: State) -> None:
@@ -243,7 +275,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 # ── 화면 없이 확인하기: sheet / eval / preview ────────────────────
-def do_preview(cfg: Config, state: State, out_dir: Path, only: str = "all") -> None:
+def do_preview(cfg: Config, state: State, out_dir: Path, only: str = "all") -> dict:
     """모아 보기 그림과 표(preview.md)를 만든다. 정리본이나 호스팅 폴더는 건드리지 않는다."""
     rows = preview_rows(cfg, state, only)
     sheets = make_sheets(cfg, rows, out_dir)
@@ -253,12 +285,19 @@ def do_preview(cfg: Config, state: State, out_dir: Path, only: str = "all") -> N
         parts += ["## 이름 붙은 이미지로 잰 정확도", "", eval_markdown(eval_rows, skipped)]
     atomic_write_text(out_dir / "preview.md", "\n".join(parts))
     say(f"미리 보기: 이미지 {len(rows)}장, 그림 {len(sheets)}장")
+    top1 = sum(r.ok for r in eval_rows)
     if eval_rows:
-        top1 = sum(r.ok for r in eval_rows)
         say(f"평가: 이름 붙은 {len(eval_rows)}장 중 추천 1순위가 정답인 것 {top1}장")
     say(f"  {out_dir / 'preview.md'}")
     for path in sheets:
         say(f"  {path}")
+    return {
+        "ok": True,
+        "rows": [asdict(row) for row, _ in rows],
+        "sheets": [path.name for path in sheets],
+        "out_dir": str(out_dir),
+        "eval": {"n": len(eval_rows), "top1": top1},
+    }
 
 
 def _preview_dir(cfg: Config, args: argparse.Namespace) -> Path:
@@ -333,29 +372,31 @@ def _leftover_meta(folder: Path) -> list[tuple[Path, str]]:
     return found
 
 
-def cmd_meta(args: argparse.Namespace) -> int:
-    if args.files:
-        for name in args.files:
-            _print_meta(Path(name), args.full)
-        return 0
-    cfg, state = _open(args)
-    if args.hosting:
-        left = _leftover_meta(cfg.hosting_path)
-        for path, where in left:
-            say(f"  생성 정보가 남아 있음 ({'텍스트 칸' if where == 'text' else '알파 채널'}): {path.name}")
-        if left:
-            say(f"호스팅 폴더의 이미지 {len(left)}장에 생성 정보(프롬프트)가 남아 있습니다.")
-            say("지우려면 emokit.toml 의 [export] strip_metadata = true 로 바꾸고 `emokit build` 를 다시 실행하세요.")
-            return 1
+def do_meta_hosting(cfg: Config) -> dict:
+    """호스팅 폴더의 이미지에 생성 정보가 남아 있는지 점검한다."""
+    left = _leftover_meta(cfg.hosting_path)
+    for path, where in left:
+        say(f"  생성 정보가 남아 있음 ({'텍스트 칸' if where == 'text' else '알파 채널'}): {path.name}")
+    if left:
+        say(f"호스팅 폴더의 이미지 {len(left)}장에 생성 정보(프롬프트)가 남아 있습니다.")
+        say("지우려면 emokit.toml 의 [export] strip_metadata = true 로 바꾸고 `emokit build` 를 다시 실행하세요.")
+    else:
         say("호스팅 폴더의 이미지에는 생성 정보가 남아 있지 않습니다.")
-        return 0
+    return {"ok": not left, "left": [[path.name, where] for path, where in left]}
+
+
+def do_meta_summary(cfg: Config, state: State) -> dict:
+    """생성 정보가 있는 이미지를 세고 out/metadata.csv 에 그림별 표를 쓴다."""
     live = state.live()
     have = [i for i in live if i.prompt_tags]
     say(f"이미지 {len(live)}장 중 생성 정보가 있는 것: {len(have)}장")
+    models = []
     for (model, where), n in Counter((i.meta.get("model", ""), i.meta.get("found_in", "")) for i in have).most_common():
         say(f"  {n}장: {model or '(모델 표시 없음)'} ({'텍스트 칸' if where == 'text' else '알파 채널'})")
+        models.append([n, model, where])
+    result = {"ok": True, "total": len(live), "with_meta": len(have), "models": models, "csv": None}
     if not have:
-        return 0
+        return result
     ctx = PromptContext(state)
     out = cfg.out_dir / "metadata.csv"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -369,17 +410,40 @@ def cmd_meta(args: argparse.Namespace) -> int:
                 item.meta.get("seed", ""), item.meta.get("steps", ""), item.meta.get("scale", ""), item.meta.get("sampler", ""),
                 ", ".join(t for t, _ in ctx.distinct(item)),
             ])
-    say(f"그림마다의 생성 정보와 '그 그림만의 프롬프트 태그'를 표로 썼습니다: {out.relative_to(cfg.root).as_posix()}")
+    rel = out.relative_to(cfg.root).as_posix()
+    say(f"그림마다의 생성 정보와 '그 그림만의 프롬프트 태그'를 표로 썼습니다: {rel}")
+    result["csv"] = rel
+    return result
+
+
+def cmd_meta(args: argparse.Namespace) -> int:
+    if args.files:
+        for name in args.files:
+            _print_meta(Path(name), args.full)
+        return 0
+    cfg, state = _open(args)
+    if args.hosting:
+        return 0 if do_meta_hosting(cfg)["ok"] else 1
+    do_meta_summary(cfg, state)
     return 0
+
+
+def do_eval(cfg: Config, state: State, out: Path | None = None) -> dict:
+    rows, skipped = evaluate(cfg, state)
+    text = eval_markdown(rows, skipped)
+    say(text)
+    if out:
+        atomic_write_text(out, text)
+    return {
+        "ok": True, "rows": [asdict(r) for r in rows], "skipped": skipped,
+        "top1": sum(r.ok for r in rows), "top3": sum(1 for r in rows if r.rank is not None and r.rank <= 3),
+        "plain_top1": sum(r.plain_ok for r in rows), "compare": any(r.has_prompt for r in rows),
+    }
 
 
 def cmd_eval(args: argparse.Namespace) -> int:
     cfg, state = _open(args)
-    rows, skipped = evaluate(cfg, state)
-    text = eval_markdown(rows, skipped)
-    say(text)
-    if args.out:
-        atomic_write_text(Path(args.out), text)
+    do_eval(cfg, state, Path(args.out) if args.out else None)
     return 0
 
 
@@ -415,40 +479,61 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 
 # ── check / verify-links ──────────────────────────────────────────
-def cmd_check(args: argparse.Namespace) -> int:
-    cfg, _ = _open(args)
-    errors, warnings = run_check(cfg.out_dir / "mapping.csv", cfg.hosting_path, strict=args.strict)
+def do_check(cfg: Config, strict: bool = False) -> dict:
+    errors, warnings = run_check(cfg.out_dir / "mapping.csv", cfg.hosting_path, strict=strict)
     for w in warnings:
         say(f"경고: {w}")
     for e in errors:
         say(f"오류: {e}")
     say("점검 실패" if errors else "점검 통과")
-    return 1 if errors else 0
+    return {"ok": not errors, "errors": list(errors), "warnings": list(warnings)}
 
 
-def cmd_verify_links(args: argparse.Namespace) -> int:
+def cmd_check(args: argparse.Namespace) -> int:
     cfg, _ = _open(args)
+    return 0 if do_check(cfg, strict=args.strict)["ok"] else 1
+
+
+def do_verify_links(cfg: Config) -> dict:
     mapping = cfg.out_dir / "mapping.csv"
     if not mapping.is_file():
         say("매핑 표가 없습니다. 먼저 `emokit build` 를 실행하세요.")
-        return 1
+        return {"ok": False, "total": 0, "bad": [], "no_mapping": True}
     with mapping.open("r", encoding="utf-8-sig", newline="") as fh:
         urls = [row["url"] for row in csv.DictReader(fh) if row.get("url")]
     if not urls:
         say("확인할 주소가 없습니다.")
-        return 0
+        return {"ok": True, "total": 0, "bad": []}
     say(f"주소 {len(urls)}개를 확인합니다…")
     bad = [(u, msg) for u, ok, msg in verify_urls(urls) if not ok]
     for url, msg in bad:
         say(f"  실패 ({msg}): {url}")
     if bad:
         say(f"{len(bad)}개가 열리지 않습니다. 아직 올리지 않았거나, CDN 반영을 기다려야 할 수 있습니다.")
-        return 1
-    say("모든 주소가 열립니다.")
-    return 0
+    else:
+        say("모든 주소가 열립니다.")
+    return {"ok": not bad, "total": len(urls), "bad": [list(b) for b in bad]}
+
+
+def cmd_verify_links(args: argparse.Namespace) -> int:
+    cfg, _ = _open(args)
+    return 0 if do_verify_links(cfg)["ok"] else 1
 
 
 # ── codes ─────────────────────────────────────────────────────────
+def do_rewidth(cfg: Config, emotion: int | None, set_: int | None, character: int | None) -> int:
+    """자리수를 바꾼다. 부르는 쪽이 사용자의 확인을 받은 뒤에만 부른다."""
+    lock = CodeLock.load(cfg.lock_path)
+    try:
+        lock.rewidth(emotion, set_, character)
+    except CodeError as exc:
+        say(f"오류: {exc}")
+        return 1
+    lock.save()
+    say("자리수를 바꿨습니다. `emokit build` 를 실행하면 번호가 다시 매겨집니다.")
+    return 0
+
+
 def cmd_codes(args: argparse.Namespace) -> int:
     cfg, state = _open(args)
     lock = CodeLock.load(cfg.lock_path)
@@ -465,19 +550,11 @@ def cmd_codes(args: argparse.Namespace) -> int:
         say("자리수를 바꾸면 기존 번호가 바뀌어, 이미 프롬프트에 넣은 번호가 맞지 않게 됩니다.")
         say("그래도 진행하려면 --yes 를 붙여 다시 실행하세요.")
         return 1
-    try:
-        lock.rewidth(args.emotion, args.set, args.character)
-    except CodeError as exc:
-        say(f"오류: {exc}")
-        return 1
-    lock.save()
-    say("자리수를 바꿨습니다. `emokit build` 를 실행하면 번호가 다시 매겨집니다.")
-    return 0
+    return do_rewidth(cfg, args.emotion, args.set, args.character)
 
 
-def cmd_rename_label(args: argparse.Namespace) -> int:
-    cfg, state = _open(args)
-    old, new = normalize_label(args.old), normalize_label(args.new)
+def do_rename_label(cfg: Config, state: State, old: str, new: str) -> int:
+    old, new = normalize_label(old), normalize_label(new)
     if not old or not new or old == new:
         say("바꿀 이름과 새 이름을 올바르게 적어 주세요.")
         return 1
@@ -507,13 +584,17 @@ def cmd_rename_label(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_rename_label(args: argparse.Namespace) -> int:
+    cfg, state = _open(args)
+    return do_rename_label(cfg, state, args.old, args.new)
+
+
 # ── labels export/import ──────────────────────────────────────────
 LABEL_COLUMNS = ["id", "file", "character", "set", "status", "label", "auto_label", "auto_score"]
 
 
-def cmd_export_labels(args: argparse.Namespace) -> int:
-    cfg, state = _open(args)
-    path = Path(args.file) if args.file else cfg.out_dir / "labels.csv"
+def do_export_labels(cfg: Config, state: State, path: Path | None = None) -> Path:
+    path = path or cfg.out_dir / "labels.csv"
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8-sig", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=LABEL_COLUMNS)
@@ -525,20 +606,28 @@ def cmd_export_labels(args: argparse.Namespace) -> int:
                 "label": item.label or "", "auto_label": item.auto_label or "", "auto_score": item.auto_score,
             })
     say(f"라벨 표를 썼습니다: {path}")
+    return path
+
+
+def cmd_export_labels(args: argparse.Namespace) -> int:
+    cfg, state = _open(args)
+    do_export_labels(cfg, state, Path(args.file) if args.file else None)
     say("label 열을 채우거나 고친 뒤  emokit import-labels <파일>  로 다시 넣을 수 있습니다.")
     return 0
 
 
-def cmd_import_labels(args: argparse.Namespace) -> int:
-    cfg, state = _open(args)
-    path = Path(args.file)
+def do_import_labels(cfg: Config, state: State, path: Path) -> dict:
     if not path.is_file():
         say(f"파일이 없습니다: {path}")
-        return 1
+        return {"ok": False, "confirmed": 0, "excluded": 0, "unknown": 0}
     known = set(all_labels(cfg, state))
     confirmed = excluded = unknown = 0
     with path.open("r", encoding="utf-8-sig", newline="") as fh:
-        for row in csv.DictReader(fh):
+        reader = csv.DictReader(fh)
+        if "id" not in (reader.fieldnames or []):
+            say("CSV 첫 줄에 id 열이 없습니다. 내보낸 라벨 표(labels.csv)의 형식을 그대로 써 주세요.")
+            return {"ok": False, "confirmed": 0, "excluded": 0, "unknown": 0}
+        for row in reader:
             item = state.items.get((row.get("id") or "").strip())
             if item is None:
                 unknown += 1
@@ -556,7 +645,12 @@ def cmd_import_labels(args: argparse.Namespace) -> int:
                 confirmed += 1
     state.save()
     say(f"라벨을 넣었습니다: 확정 {confirmed}장, 제외 {excluded}장" + (f", 모르는 id {unknown}행" if unknown else ""))
-    return 0
+    return {"ok": True, "confirmed": confirmed, "excluded": excluded, "unknown": unknown}
+
+
+def cmd_import_labels(args: argparse.Namespace) -> int:
+    cfg, state = _open(args)
+    return 0 if do_import_labels(cfg, state, Path(args.file))["ok"] else 1
 
 
 # ── ci-init ───────────────────────────────────────────────────────
@@ -587,6 +681,10 @@ jobs:
 
 def cmd_ci_init(args: argparse.Namespace) -> int:
     cfg, _ = _open(args)
+    return do_ci_init(cfg)
+
+
+def do_ci_init(cfg: Config) -> int:
     git = detect_git(cfg.root)
     repo_root = git.root if git else cfg.root
     if not git:
@@ -609,6 +707,24 @@ def cmd_ci_init(args: argparse.Namespace) -> int:
     say("  tools/emokit_check.py")
     say("이 두 파일과 매핑 표, 호스팅 폴더를 커밋해 올리면 GitHub 이 올릴 때마다 자동으로 점검합니다.")
     return 0
+
+
+# ── app ───────────────────────────────────────────────────────────
+def cmd_app(args: argparse.Namespace) -> int:
+    from .app import main as app_main
+
+    argv: list[str] = []
+    if args.project:
+        argv.append(args.project)
+    if args.port:
+        argv += ["--port", str(args.port)]
+    if args.window:
+        argv += ["--window", args.window]
+    if args.keep_open:
+        argv.append("--keep-open")
+    if args.make_shortcuts:
+        argv.append("--make-shortcuts")
+    return app_main(argv)
 
 
 # ── 파서 ──────────────────────────────────────────────────────────
@@ -710,6 +826,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("ci-init", help="GitHub 자동 점검 파일을 저장소에 넣는다")
     p.set_defaults(func=cmd_ci_init)
+
+    p = sub.add_parser("app", help="명령 창 대신 앱 창으로 연다")
+    p.add_argument("--port", type=int, default=0)
+    p.add_argument("--window", choices=["auto", "default", "none"], default=None,
+                   help="auto = Edge/Chrome 앱 창, default = 기본 브라우저, none = 창을 열지 않음")
+    p.add_argument("--keep-open", action="store_true", help="창을 모두 닫아도 끄지 않는다")
+    p.add_argument("--make-shortcuts", action="store_true", help="바탕화면과 시작 메뉴에 바로가기를 만든다")
+    p.set_defaults(func=cmd_app)
     return parser
 
 
