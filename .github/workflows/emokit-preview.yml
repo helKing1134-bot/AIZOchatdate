@@ -1,0 +1,53 @@
+name: emokit preview
+
+# 직접 눌러서 돌리는 미리 보기입니다 (Actions 탭 → emokit preview → Run workflow).
+# 고른 폴더의 이미지를 판별해, 추천 표정 표와 모아 보기 그림을 만들어 줍니다.
+# 결과는 실행 화면의 요약과 'emokit-preview' 첨부 파일로 나옵니다.
+# 저장소의 이미지는 읽기만 하고, 아무것도 고치지 않습니다.
+
+on:
+  workflow_dispatch:
+    inputs:
+      folder:
+        description: "판별해 볼 폴더 (저장소 기준 경로)"
+        required: true
+        default: "chatbot/franken/asset/장래분기/명탐정"
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    name: 미리 보기
+    runs-on: ubuntu-latest
+    env:
+      EMOKIT_HOME: ${{ github.workspace }}/.emokit-home
+      PYTHONUTF8: "1"
+      FOLDER: ${{ inputs.folder }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            tools/emokit
+            ${{ inputs.folder }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v6
+        with:
+          path: .emokit-home
+          key: emokit-models-wd-vit-tagger-v3-face_detect_v1.4_s
+      - name: 설치
+        run: python -m pip install "./tools/emokit[tagger]"
+      - name: 판별
+        run: >
+          python tools/emokit/ci/run_preview.py
+          --source "$FOLDER"
+          --config tools/emokit/ci/creature.toml
+          --out preview_out
+      - name: 결과를 실행 요약에 남기기
+        run: cat preview_out/comment.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: emokit-preview
+          path: preview_out
