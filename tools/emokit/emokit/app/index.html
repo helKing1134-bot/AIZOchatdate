@@ -1,0 +1,1206 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>emokit</title>
+<link rel="icon" href="favicon.ico">
+<style>
+:root {
+  /* 검수 화면과 같은 작업대 색: 그림 색을 왜곡하지 않는 중간 회색 */
+  --desk: #34373c; --panel: #2a2c30; --well: #1f2124; --line: #474a51; --line2: #3c3f45;
+  --ink: #f1efe9; --dim: #a9acb3; --faint: #7d8087;
+  --ok: #5fc9a8; --ask: #f2b84b; --auto: #8fb4ff; --off: #7d8087; --bad: #ff9a88;
+  --keytop: #2f3237; --keyedge: #54585f;
+  --rail: 212px;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--desk); color: var(--ink);
+  font: 14px/1.5 "Pretendard Variable", Pretendard, "Malgun Gothic", "맑은 고딕", "Noto Sans KR", "Apple SD Gothic Neo", system-ui, sans-serif;
+  display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; overflow: hidden;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: .45; }
+:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.num { font-variant-numeric: tabular-nums; }
+a { color: var(--auto); }
+[hidden] { display: none !important; }
+
+/* ── 왼쪽 길잡이 ── */
+.rail { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.brand { display: flex; align-items: center; gap: 10px; padding: 16px 16px 8px; }
+.brand img { width: 26px; height: 26px; }
+.brand b { font-size: 16px; letter-spacing: .01em; }
+.brand .num { color: var(--faint); font-size: 12px; margin-left: auto; }
+.proj { margin: 6px 12px 10px; padding: 8px 10px; border: 1px solid var(--line2); border-radius: 8px; background: var(--well); text-align: left; width: calc(100% - 24px); }
+.proj:hover { border-color: var(--line); }
+.proj b { display: block; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj span { display: block; font-size: 12px; color: var(--dim); }
+.nav { flex: 1; overflow-y: auto; padding: 4px 8px; }
+.nav button { display: flex; align-items: center; width: 100%; text-align: left; background: none; border: 0; border-radius: 6px; padding: 7px 10px; color: var(--dim); }
+.nav button:hover { background: #ffffff0d; color: var(--ink); }
+.nav button[aria-current="page"] { background: #ffffff1a; color: var(--ink); font-weight: 600; }
+.nav .badge { margin-left: auto; font-size: 12px; min-width: 22px; text-align: center; padding: 0 6px; border-radius: 9px; border: 1px dashed var(--ask); color: var(--ask); }
+.nav hr { border: 0; border-top: 1px solid var(--line2); margin: 8px 6px; }
+.rail-foot { padding: 10px 12px 14px; border-top: 1px solid var(--line2); display: flex; gap: 8px; }
+
+/* ── 본문 ── */
+main { overflow-y: auto; min-height: 0; position: relative; }
+.page { padding: 26px 34px 60px; max-width: 1180px; }
+.page.wide { max-width: none; padding: 0; height: 100%; }
+.head { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 22px; }
+.head h1 { font-size: 26px; line-height: 1.2; margin: 0; font-weight: 700; }
+.head p { margin: 4px 0 0; color: var(--dim); }
+.head .grow { flex: 1; min-width: 200px; }
+h2 { font-size: 17px; margin: 34px 0 10px; }
+h2:first-child { margin-top: 0; }
+h3 { font-size: 14px; margin: 18px 0 6px; }
+p.say { color: var(--dim); margin: 0 0 12px; max-width: 72ch; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.row + .row { margin-top: 8px; }
+.stack > * + * { margin-top: 10px; }
+
+.btn { background: transparent; border: 1px solid var(--line); border-radius: 7px; padding: 7px 13px; white-space: nowrap; }
+.btn:hover:not(:disabled) { border-color: var(--dim); }
+.btn.main { background: var(--ink); color: #1c1d20; border-color: var(--ink); font-weight: 600; }
+.btn.main:hover:not(:disabled) { background: #fff; }
+.btn.danger { border-color: #8a4a40; color: var(--bad); }
+.btn.small { padding: 4px 9px; font-size: 13px; }
+.link { background: none; border: 0; padding: 0; color: var(--auto); text-decoration: underline; text-underline-offset: 3px; }
+
+input[type=text], input[type=number], select, textarea {
+  background: var(--well); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; min-width: 0;
+}
+textarea { width: 100%; resize: vertical; line-height: 1.5; }
+input[type=number] { width: 90px; }
+label.check { display: inline-flex; align-items: center; gap: 7px; }
+.field { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 4px 18px; padding: 12px 0; border-top: 1px solid var(--line2); }
+.field:first-of-type { border-top: 0; }
+.field > label:first-child { font-weight: 600; padding-top: 7px; }
+.field > input[type=text], .field > select, .field > .pathrow { max-width: 560px; width: 100%; }
+.field .hint { grid-column: 2; }
+.hint { color: var(--dim); font-size: 12.5px; }
+.err { color: var(--bad); }
+.okc { color: var(--ok); }
+.note { border-left: 3px solid var(--line); padding: 6px 12px; color: var(--dim); margin: 10px 0; }
+.note.warn { border-color: var(--ask); color: var(--ink); }
+.note.bad { border-color: var(--bad); color: var(--ink); }
+.note.good { border-color: var(--ok); color: var(--ink); }
+.block { background: var(--panel); border: 1px solid var(--line2); border-radius: 10px; padding: 16px 18px; }
+.block + .block { margin-top: 14px; }
+
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line2); vertical-align: middle; }
+th { color: var(--dim); font-weight: 500; font-size: 12.5px; }
+td.r, th.r { text-align: right; }
+.tablewrap { overflow-x: auto; border: 1px solid var(--line2); border-radius: 8px; background: var(--panel); }
+.tablewrap table tr:last-child td { border-bottom: 0; }
+
+/* 번호는 검수 화면의 표정 자판과 같은 '키' 모양으로 보여 준다 */
+.cap { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 26px; padding: 0 7px;
+  background: var(--keytop); border: 1px solid var(--keyedge); border-bottom-width: 3px; border-radius: 6px;
+  font-weight: 700; font-size: 13px; font-variant-numeric: tabular-nums; }
+.cap.none { color: var(--faint); font-weight: 400; border-style: dashed; border-bottom-width: 1px; }
+.cap.new { border-color: var(--ok); color: var(--ok); }
+.tag { display: inline-block; font-size: 12px; padding: 1px 7px; border-radius: 9px; border: 1px solid var(--line); color: var(--dim); margin: 1px 2px 1px 0; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+
+/* ── 홈: 네 단계 ── */
+.rail4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; position: relative; margin: 6px 0 8px; }
+.station { position: relative; padding: 0 18px 0 0; }
+.station::before { content: ""; position: absolute; left: 34px; right: 0; top: 17px; height: 2px; background: var(--line); }
+.station:last-child::before { display: none; }
+.station .knob { position: relative; z-index: 1; width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center;
+  background: var(--keytop); border: 1px solid var(--keyedge); border-bottom-width: 4px; font-weight: 700; font-size: 15px; }
+.station.done .knob { background: #2c4a41; border-color: var(--ok); color: var(--ok); }
+.station.next .knob { background: var(--ink); color: #1c1d20; border-color: #fff; }
+.station h3 { font-size: 15px; margin: 12px 0 4px; }
+.station .facts { color: var(--dim); font-size: 13px; min-height: 42px; }
+.station .facts b { color: var(--ink); font-weight: 600; }
+.station .row { margin-top: 10px; }
+.drop { margin-top: 10px; border: 1.5px dashed var(--line); border-radius: 10px; padding: 14px; text-align: center; color: var(--dim); font-size: 13px; transition: border-color .15s, background .15s; }
+.drop.over { border-color: var(--ok); background: #5fc9a814; color: var(--ink); }
+.drop select, .drop input { margin-top: 8px; width: 100%; }
+
+/* ── 검수 화면 틀 ── */
+.frame { position: relative; height: 100%; }
+.frame iframe { border: 0; width: 100%; height: 100%; display: block; background: var(--desk); }
+.cover { position: absolute; inset: 0; background: #34373ccc; display: grid; place-items: center; text-align: center; z-index: 2; }
+.cover b { display: block; font-size: 17px; margin-bottom: 6px; }
+
+/* ── 작업 띠 ── */
+.jobbar { grid-column: 1 / -1; background: #1c1d20; border-top: 1px solid var(--line); }
+.jobline { display: flex; align-items: center; gap: 14px; padding: 9px 16px; min-height: 46px; }
+.jobline .title { font-weight: 600; white-space: nowrap; }
+.jobline .last { color: var(--dim); font-size: 13px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meter { width: 180px; height: 6px; background: var(--well); border-radius: 3px; overflow: hidden; flex: none; }
+.meter i { display: block; height: 100%; background: var(--auto); width: 0; transition: width .3s; }
+.meter.wait i { width: 30%; animation: slide 1.2s ease-in-out infinite alternate; }
+@keyframes slide { from { margin-left: 0; } to { margin-left: 70%; } }
+.jobline .pct { font-size: 12px; color: var(--dim); width: 70px; }
+.joblog { max-height: 38vh; overflow: auto; margin: 0; padding: 10px 16px 12px; border-top: 1px solid var(--line2);
+  font: 12.5px/1.55 Consolas, "D2Coding", "Malgun Gothic", monospace; white-space: pre-wrap; color: #d9d7d0; }
+.status-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); flex: none; }
+.status-dot.run { background: var(--auto); box-shadow: 0 0 0 4px #8fb4ff22; }
+.status-dot.ok { background: var(--ok); }
+.status-dot.bad { background: var(--bad); }
+
+/* ── 알림, 대화 상자 ── */
+.toast { position: fixed; right: 18px; bottom: 70px; max-width: 460px; background: var(--ink); color: #1c1d20; padding: 10px 14px; border-radius: 8px;
+  box-shadow: 0 6px 24px #0008; z-index: 50; display: none; }
+.toast.on { display: block; }
+body.in-review .toast { bottom: 150px; }   /* 검수 화면의 표정 자판을 가리지 않게 */
+.toast.err { background: #ffc2b8; }
+.modal { position: fixed; inset: 0; background: #000a; display: none; place-items: center; z-index: 60; padding: 20px; }
+.modal.on { display: grid; }
+.modal .box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px 22px; width: min(520px, 100%); }
+.modal h2 { margin: 0 0 8px; }
+.modal .row { justify-content: flex-end; margin-top: 18px; }
+.gone { position: fixed; inset: 0; background: var(--desk); display: none; place-items: center; z-index: 70; text-align: center; padding: 24px; }
+.gone.on { display: grid; }
+
+/* ── 프로젝트 고르기 ── */
+.recent button.item { display: grid; grid-template-columns: 1fr auto; width: 100%; text-align: left; background: var(--panel); border: 1px solid var(--line2); border-radius: 8px; padding: 10px 14px; margin-bottom: 6px; }
+.recent button.item:hover { border-color: var(--dim); }
+.recent .path { color: var(--dim); font-size: 12.5px; word-break: break-all; }
+.recent .missing { opacity: .55; }
+.pathrow { display: flex; gap: 8px; }
+.pathrow input { flex: 1; }
+
+/* 표정 규칙 편집 */
+.lab { display: grid; grid-template-columns: 48px 160px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line2); }
+.lab:last-child { border-bottom: 0; }
+.lab .name { font-weight: 600; }
+.lab .counts { font-size: 12.5px; color: var(--dim); }
+.lab .rulesum { font-size: 12.5px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lab2 { display: grid; grid-template-columns: 28px 22px 44px minmax(0, 1fr) auto; gap: 10px 12px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line2); }
+.lab2:last-child { border-bottom: 0; }
+.lab2.dim .name { color: var(--dim); }
+.lab2.colhead { padding-top: 7px; padding-bottom: 7px; font-size: 12px; color: var(--dim); background: #ffffff06; }
+.lab2 .main { display: grid; gap: 6px; min-width: 0; }
+.lab2 .name { font-weight: 700; font-size: 15px; }
+.lab2 .counts { font-size: 12.5px; color: var(--dim); }
+.lab2 .rulesum { font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lab2 .desc { width: 100%; max-width: 640px; padding: 5px 9px; font-size: 13px; }
+.lab2 .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.lab2 .editor { grid-column: 1 / -1; }
+.updown { display: grid; gap: 2px; }
+.arrow { background: none; border: 1px solid var(--line2); border-radius: 4px; color: var(--dim); font-size: 9px; line-height: 1; padding: 3px 0; width: 24px; }
+.arrow:hover:not(:disabled) { color: var(--ink); border-color: var(--dim); }
+.keyhint { font: 700 11px/1 inherit; min-width: 20px; text-align: center; padding: 4px 0; border-radius: 4px; background: var(--ink); color: #1c1d20; }
+.keyhint:empty { background: none; }
+.segs { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg { background: none; border: 0; padding: 3px 10px; font-size: 12.5px; color: var(--dim); }
+.seg + .seg { border-left: 1px solid var(--line); }
+.seg.on { background: var(--ink); color: #1c1d20; font-weight: 600; }
+.seg:hover:not(.on):not(:disabled) { color: var(--ink); }
+.editor { grid-column: 1 / -1; background: var(--well); border-radius: 8px; padding: 14px 16px; }
+.wrow { display: grid; grid-template-columns: minmax(0, 1fr) 90px 34px; gap: 6px; margin-bottom: 5px; }
+.wcols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+.sheet img { max-width: 100%; border-radius: 8px; border: 1px solid var(--line2); display: block; margin-bottom: 10px; }
+.snippet { font: 13px/1.6 Consolas, "D2Coding", "Malgun Gothic", monospace; min-height: 220px; }
+.md h1 { font-size: 18px; margin: 18px 0 8px; } .md h2 { font-size: 15px; margin: 16px 0 6px; }
+.md ul { margin: 6px 0; padding-left: 20px; } .md table { margin: 8px 0; }
+.md code { background: var(--well); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
+
+@media (max-width: 980px) {
+  .rail4 { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 26px; }
+  .station:nth-child(2)::before { display: none; }
+  .wcols { grid-template-columns: 1fr; }
+  .field { grid-template-columns: 1fr; } .field .hint { grid-column: 1; }
+}
+@media (max-width: 760px) {
+  body { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr) auto; }
+  .rail { border-right: 0; border-bottom: 1px solid var(--line); }
+  .nav { display: flex; flex-wrap: wrap; } .nav button { width: auto; } .nav hr, .rail-foot { display: none; }
+  .page { padding: 18px 16px 40px; }
+  .lab { grid-template-columns: 44px minmax(0, 1fr); }
+  .lab2 { grid-template-columns: 28px 22px 44px minmax(0, 1fr); }
+  .lab2 .acts { grid-column: 1 / -1; justify-content: flex-start; }
+}
+@media (prefers-reduced-motion: reduce) { .meter.wait i { animation: none; width: 100%; } .meter i, .drop { transition: none; } }
+</style>
+</head>
+<body>
+
+<nav class="rail" aria-label="메뉴">
+  <div class="brand"><img src="favicon.ico" alt=""><b>emokit</b><span class="num" id="ver"></span></div>
+  <button class="proj" id="projBtn" type="button" title="다른 프로젝트 열기"><b id="projName">프로젝트 없음</b><span>프로젝트 바꾸기</span></button>
+  <div class="nav" id="nav"></div>
+  <div class="rail-foot"><button class="btn small" id="quitBtn" type="button" title="emokit 을 끝냅니다. 진행 중인 작업이 있으면 끝난 뒤에 꺼집니다.">끝내기</button></div>
+</nav>
+
+<main id="main">
+  <div id="view"></div>
+  <div class="frame" id="reviewWrap" hidden>
+    <iframe id="reviewFrame" title="표정 검수 화면"></iframe>
+    <div class="cover" id="reviewCover" hidden><div><b>작업 중입니다</b><span class="hint">작업이 끝나면 검수 화면이 새 결과로 바뀝니다.</span></div></div>
+  </div>
+</main>
+
+<footer class="jobbar" aria-live="polite">
+  <pre class="joblog" id="jobLog" hidden></pre>
+  <div class="jobline">
+    <span class="status-dot" id="jobDot"></span>
+    <span class="title" id="jobTitle">작업 없음</span>
+    <span class="meter" id="jobMeter" hidden><i></i></span>
+    <span class="pct num" id="jobPct" hidden></span>
+    <span class="last" id="jobLast"></span>
+    <button class="btn small" id="jobStop" type="button" hidden>멈추기</button>
+    <button class="btn small" id="jobLogBtn" type="button" disabled>기록 보기</button>
+  </div>
+</footer>
+
+<div class="toast" id="toast" role="status"></div>
+<div class="modal" id="modal" role="dialog" aria-modal="true"><div class="box" id="modalBox"></div></div>
+<div class="gone" id="gone"><div><h2>emokit 이 꺼졌습니다</h2><p class="say">바탕화면의 emokit 아이콘으로 다시 열 수 있습니다. 이 창은 닫아도 됩니다.</p></div></div>
+<datalist id="vocab"></datalist>
+
+<script>
+"use strict";
+const TOKEN = "__EMOKIT_TOKEN__";
+const CLIENT = Math.random().toString(36).slice(2, 12);
+const $ = (id) => document.getElementById(id);
+
+/* ── 화면 조각 만들기 ── */
+function h(tag, props, ...kids) {
+  const n = document.createElement(tag);
+  if (props) for (const [k, v] of Object.entries(props)) {
+    if (v == null || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k === "style") n.style.cssText = v;
+    else if (k.startsWith("on") && typeof v === "function") n.addEventListener(k.slice(2), v);
+    else if (k.startsWith("data-") || k.startsWith("aria-") || k === "list" || k === "for" || k === "role") n.setAttribute(k, v === true ? "" : v);
+    else if (k in n) n[k] = v;
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat(Infinity)) if (c != null && c !== false) n.append(c instanceof Node ? c : String(c));
+  return n;
+}
+/* 빈 값(null)과 배열을 정리해서 붙인다. 기본 append 는 null 을 "null" 글자로, 배열을 "[object …]" 로 붙인다. */
+function add(parent, ...kids) { for (const c of kids.flat(Infinity)) if (c != null && c !== false) parent.append(c instanceof Node ? c : String(c)); return parent; }
+const cap = (code, cls) => h("span", { class: "cap" + (code == null || code === "" ? " none" : "") + (cls ? " " + cls : "") }, code == null || code === "" ? "–" : String(code));
+const fmtTime = (t) => { if (!t) return ""; const d = new Date(t * 1000); const p = (x) => String(x).padStart(2, "0"); return `${d.getMonth() + 1}월 ${d.getDate()}일 ${p(d.getHours())}:${p(d.getMinutes())}`; };
+const pct = (x) => Math.round((x || 0) * 100) + "%";
+
+/* ── 서버 ── */
+async function get(path) {
+  const res = await fetch(path + (path.includes("?") ? "&" : "?") + "t=" + encodeURIComponent(TOKEN), { headers: { "X-Emokit-Token": TOKEN } });
+  const data = await res.json().catch(() => ({ error: "응답을 읽을 수 없습니다." }));
+  if (!res.ok) { const e = new Error(data.error || ("오류 " + res.status)); e.status = res.status; throw e; }
+  return data;
+}
+async function post(path, body, raw) {
+  const res = await fetch(path, { method: "POST", headers: { "X-Emokit-Token": TOKEN, "Content-Type": raw ? "application/octet-stream" : "application/json" },
+    body: raw ? body : JSON.stringify(body || {}) });
+  const data = await res.json().catch(() => ({ error: "응답을 읽을 수 없습니다." }));
+  if (!res.ok) { const e = new Error(data.error || ("오류 " + res.status)); e.status = res.status; throw e; }
+  return data;
+}
+
+/* ── 알림과 대화 상자 ── */
+function toast(text, isError) {
+  const t = $("toast"); t.textContent = text; t.classList.toggle("err", !!isError); t.classList.add("on");
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove("on"), isError ? 9000 : 5000);
+}
+const fail = (err) => toast(err.message || String(err), true);
+function dialog(title, body, buttons) {
+  return new Promise((resolve) => {
+    const box = $("modalBox"); box.replaceChildren(h("h2", null, title), ...(Array.isArray(body) ? body : [body]));
+    const row = h("div", { class: "row" });
+    const close = (v) => { $("modal").classList.remove("on"); document.removeEventListener("keydown", onKey); resolve(v); };
+    const onKey = (e) => { if (e.key === "Escape") close(null); };
+    for (const [text, value, cls] of buttons) row.append(h("button", { class: "btn " + (cls || ""), type: "button", onclick: () => close(value) }, text));
+    box.append(row); $("modal").classList.add("on"); document.addEventListener("keydown", onKey);
+    const first = box.querySelector("input, .btn.main, .btn.danger"); if (first) first.focus();
+  });
+}
+const confirmBox = (title, text, yes, danger) => dialog(title, h("p", { class: "say" }, text), [["취소", false], [yes, true, danger ? "danger" : "main"]]);
+
+/* ── 상태 ── */
+const S = { home: null, status: null, route: "home", reviewLoaded: false, projectRoot: null };
+const PAGES = [
+  ["home", "홈"], ["review", "검수"], ["build", "정리하기"], null,
+  ["peropix", "PeroPix 연결"], ["labels", "표정 이름과 규칙"], ["codes", "번호"], ["tools", "확인 도구"], ["csv", "라벨 표 (CSV)"], ["github", "GitHub 올리기"], null,
+  ["settings", "설정"],
+];
+
+function renderNav() {
+  const nav = $("nav"); nav.replaceChildren();
+  const hasProject = !!(S.home && S.home.project);
+  for (const p of PAGES) {
+    if (!p) { nav.append(h("hr")); continue; }
+    const [key, name] = p;
+    const b = h("button", { type: "button", onclick: () => go(key), disabled: !hasProject }, name);
+    if (S.route === key) b.setAttribute("aria-current", "page");
+    if (key === "review" && S.status && S.status.counts && S.status.counts.review) b.append(h("span", { class: "badge num", title: "검수가 필요한 이미지" }, S.status.counts.review));
+    nav.append(b);
+  }
+  const proj = S.home && S.home.project;
+  $("projName").textContent = proj ? proj.name : "프로젝트 없음";
+  $("projBtn").querySelector("span").textContent = proj ? "프로젝트 바꾸기" : "프로젝트 열기";
+  document.title = proj ? proj.name + " - emokit" : "emokit";
+}
+
+function go(route) {
+  if (location.hash !== "#" + route) location.hash = route; else show(route);
+}
+window.addEventListener("hashchange", () => show(location.hash.slice(1) || "home"));
+
+async function loadHome() {
+  S.home = await get("api/home");
+  $("ver").textContent = S.home.version;
+  const root = S.home.project ? S.home.project.root : null;
+  if (root !== S.projectRoot) { S.projectRoot = root; S.reviewLoaded = false; $("reviewFrame").removeAttribute("src"); }
+  if (S.home.project && !S.home.project.error) { try { S.status = await get("api/status"); } catch (e) { S.status = null; } }
+  else S.status = null;
+  renderNav();
+  return S.home;
+}
+
+async function show(route) {
+  S.route = route;
+  if (!S.home) await loadHome().catch(fail);
+  const proj = S.home && S.home.project;
+  if (!proj && route !== "projects") route = S.route = "projects";
+  renderNav();
+  const wrap = $("reviewWrap"), view = $("view");
+  const isReview = route === "review";
+  wrap.hidden = !isReview; view.hidden = isReview;
+  document.body.classList.toggle("in-review", isReview);
+  if (isReview) {
+    if (proj.error) { wrap.hidden = true; view.hidden = false; return renderError(view); }
+    if (!S.reviewLoaded) { $("reviewFrame").src = "review/?t=" + encodeURIComponent(TOKEN); S.reviewLoaded = true; }
+    setTimeout(() => { try { $("reviewFrame").contentWindow.focus(); } catch (e) {} }, 50);
+    syncBusy(); return;
+  }
+  const page = h("div", { class: "page" });
+  view.replaceChildren(page);
+  const fn = RENDER[route] || RENDER.home;
+  try {
+    if (proj && proj.error && route !== "settings" && route !== "projects") return renderError(page);
+    await fn(page);
+  } catch (err) { page.replaceChildren(h("div", { class: "note bad" }, err.message || String(err))); }
+  syncBusy();
+}
+const refresh = () => loadHome().then(() => show(S.route)).catch(fail);
+
+function renderError(page) {
+  const proj = S.home.project;
+  page.replaceChildren(
+    h("div", { class: "head" }, h("div", { class: "grow" }, h("h1", null, proj.name), h("p", null, proj.root))),
+    h("div", { class: "note bad" }, h("pre", { style: "white-space:pre-wrap;margin:0;font:inherit" }, proj.error)),
+    h("div", { class: "row" }, h("button", { class: "btn main", type: "button", onclick: () => go("settings") }, "설정 파일 고치기"),
+      h("button", { class: "btn", type: "button", onclick: () => go("projects") }, "다른 프로젝트 열기")));
+}
+
+/* ── 작업 ── */
+const J = { id: null, next: 0, lines: [], view: null, then: new Map(), timer: null, logOpen: false, hideTimer: null };
+const busy = () => !!(J.view && J.view.running);
+
+async function startJob(kind, params, then) {
+  try {
+    const data = await post("api/job", { kind, params: params || {} });
+    adopt(data.job, then);
+    return data.job;
+  } catch (err) { fail(err); return null; }
+}
+function adopt(job, then) {
+  if (J.id !== job.id) { J.id = job.id; J.next = 0; J.lines = []; }
+  if (then) J.then.set(job.id, then);
+  J.view = job; drawJob(); syncBusy(); schedulePoll(100);
+}
+function schedulePoll(ms) { clearTimeout(J.timer); J.timer = setTimeout(pollJob, ms); }
+async function pollJob() {
+  let data;
+  try { data = await get("api/job?since=" + J.next); } catch (err) { return schedulePoll(2000); }
+  const job = data.job; if (!job) return;
+  if (job.id !== J.id) { J.id = job.id; J.next = 0; J.lines = []; return schedulePoll(0); }
+  J.lines.push(...job.lines); J.next = job.next; J.view = job;
+  drawJob();
+  if (job.running) return schedulePoll(document.hidden ? 2000 : 600);
+  finished(job);
+}
+async function finished(job) {
+  syncBusy();
+  const then = J.then.get(job.id); J.then.delete(job.id);
+  await loadHome().catch(() => {});
+  if (S.reviewLoaded) try { $("reviewFrame").contentWindow.postMessage({ type: "emokit:reload" }, location.origin); } catch (e) {}
+  if (then) { try { await then(job); } catch (err) { fail(err); } }
+  else if (S.route !== "review") show(S.route);
+  else renderNav();
+}
+function drawJob() {
+  const job = J.view;
+  $("jobLogBtn").disabled = !job;
+  if (!job) return;
+  const dot = $("jobDot");
+  dot.className = "status-dot " + (job.running ? "run" : job.ok ? "ok" : "bad");
+  $("jobTitle").textContent = job.running ? job.title : job.title + (job.ok ? " 끝" : job.stopped ? " 멈춤" : " 실패");
+  const last = [...J.lines].reverse().find((l) => l.trim());
+  $("jobLast").textContent = last ? last.trim() : (job.running ? "시작하는 중…" : "");
+  const meter = $("jobMeter"), p = job.progress;
+  meter.hidden = !job.running; $("jobPct").hidden = !job.running;
+  if (job.running) {
+    const known = p && p.total > 0;
+    meter.classList.toggle("wait", !known);
+    meter.querySelector("i").style.width = known ? (100 * p.done / p.total) + "%" : "";
+    $("jobPct").textContent = known ? (p.label.endsWith("내려받는 중") ? p.done + "%" : p.done + "/" + p.total) : "";
+    meter.title = p ? p.label : "";
+  }
+  $("jobStop").hidden = !(job.running && job.stoppable);
+  const log = $("jobLog");
+  if (J.logOpen) {
+    const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
+    log.textContent = J.lines.join("\n"); if (atEnd) log.scrollTop = log.scrollHeight;
+  }
+}
+$("jobLogBtn").addEventListener("click", () => {
+  J.logOpen = !J.logOpen; $("jobLog").hidden = !J.logOpen; $("jobLogBtn").textContent = J.logOpen ? "기록 닫기" : "기록 보기";
+  if (J.logOpen) { $("jobLog").textContent = J.lines.join("\n"); $("jobLog").scrollTop = $("jobLog").scrollHeight; }
+});
+$("jobStop").addEventListener("click", async () => { try { await post("api/job/stop"); toast("지금 처리 중인 묶음까지 마치고 멈춥니다."); } catch (err) { fail(err); } });
+function syncBusy() {
+  const b = busy();
+  document.querySelectorAll("[data-job]").forEach((el) => { el.disabled = b || el.dataset.off === "1"; });
+  $("reviewCover").hidden = !b;
+}
+function jobButton(text, kind, params, then, cls) {
+  return h("button", { class: "btn " + (cls || ""), type: "button", "data-job": kind, onclick: () => startJob(kind, typeof params === "function" ? params() : params, then) }, text);
+}
+
+/* ── 마크다운(보고서, 평가 표)을 안전하게 그리기 ── */
+function inline(text) {
+  const out = []; const re = /(\*\*[^*]+\*\*|`[^`]+`)/g; let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    out.push(m[0][0] === "*" ? h("strong", null, m[0].slice(2, -2)) : h("code", null, m[0].slice(1, -1)));
+    last = m.index + m[0].length;
+  }
+  out.push(text.slice(last)); return out;
+}
+function markdown(md) {
+  const root = h("div", { class: "md" }); const lines = md.split("\n"); let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^#{1,3} /.test(line)) { const lv = line.match(/^#+/)[0].length; root.append(h(lv === 1 ? "h1" : "h2", null, inline(line.replace(/^#+ /, "")))); i++; continue; }
+    if (line.startsWith("|")) {
+      const rows = []; while (i < lines.length && lines[i].startsWith("|")) rows.push(lines[i++]);
+      const cells = (r) => r.replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      const t = h("table"); const head = cells(rows[0]);
+      t.append(h("thead", null, h("tr", null, head.map((c) => h("th", null, inline(c))))));
+      const body = h("tbody"); for (const r of rows.slice(2)) body.append(h("tr", null, cells(r).map((c) => h("td", null, inline(c))))); t.append(body);
+      root.append(h("div", { class: "tablewrap" }, t)); continue;
+    }
+    if (line.startsWith("- ")) { const ul = h("ul"); while (i < lines.length && lines[i].startsWith("- ")) ul.append(h("li", null, inline(lines[i++].slice(2)))); root.append(ul); continue; }
+    if (line.trim()) root.append(h("p", null, inline(line)));
+    i++;
+  }
+  return root;
+}
+
+/* ── 화면들 ── */
+const RENDER = {};
+
+/* 프로젝트 고르기 */
+RENDER.projects = async (page) => {
+  const home = await loadHome();
+  const pathInput = h("input", { type: "text", placeholder: "예: D:\\에모키\\mybot", "aria-label": "프로젝트 폴더 경로" });
+  const pick = async (input, title) => {
+    try { const r = await post("api/pick_folder", { initial: input.value || null }); if (r.path) input.value = r.path; }
+    catch (err) { fail(err); }
+  };
+  const open = async (path) => {
+    try { S.home = await post("api/project/open", { path }); S.projectRoot = null; await loadHome(); go("home"); toast("'" + S.home.project.name + "' 프로젝트를 열었습니다."); }
+    catch (err) { fail(err); }
+  };
+  const recent = h("div", { class: "recent" });
+  for (const r of home.recent) {
+    const item = h("button", { class: "item" + (r.exists ? "" : " missing"), type: "button", onclick: () => r.exists ? open(r.path) : null, disabled: !r.exists },
+      h("span", null, h("b", null, r.name), h("div", { class: "path" }, r.path + (r.exists ? "" : "  (폴더나 설정 파일이 없습니다)"))),
+      h("span", { class: "hint" }, fmtTime(r.opened)));
+    const row = h("div", { class: "row", style: "flex-wrap:nowrap;align-items:stretch" }, item);
+    item.style.flex = "1";
+    if (!r.exists) row.append(h("button", { class: "btn small", type: "button", onclick: async () => { await post("api/project/forget", { path: r.path }).catch(fail); show("projects"); } }, "목록에서 빼기"));
+    recent.append(row);
+  }
+  const parent = h("input", { type: "text", placeholder: "예: D:\\에모키", "aria-label": "새 프로젝트를 만들 위치" });
+  const folder = h("input", { type: "text", placeholder: "예: mybot2", "aria-label": "새 프로젝트 폴더 이름" });
+  const charName = h("input", { type: "text", placeholder: "비우면 폴더 이름", "aria-label": "캐릭터 이름" });
+  const create = async () => {
+    try { S.home = await post("api/project/create", { parent: parent.value, folder: folder.value, name: charName.value }); S.projectRoot = null; await loadHome(); go("home"); toast("새 프로젝트를 만들었습니다. 이미지를 넣어 보세요."); }
+    catch (err) { fail(err); }
+  };
+  add(page,
+    h("div", { class: "head" }, h("div", { class: "grow" }, h("h1", null, "프로젝트 열기"),
+      h("p", null, "emokit.toml 이 들어 있는 폴더가 하나의 프로젝트입니다."))),
+    home.recent.length ? [h("h2", null, "최근에 연 프로젝트"), recent] : h("p", { class: "say" }, "아직 연 프로젝트가 없습니다."),
+    h("h2", null, "다른 폴더 열기"),
+    h("div", { class: "pathrow" }, pathInput,
+      h("button", { class: "btn", type: "button", onclick: () => pick(pathInput, "프로젝트 폴더") }, "폴더 고르기"),
+      h("button", { class: "btn main", type: "button", onclick: () => open(pathInput.value) }, "열기")),
+    h("h2", null, "새 프로젝트 만들기"),
+    h("p", { class: "say" }, "고른 위치 안에 새 폴더를 만들고, 그 안에 이미지 폴더와 설정 파일을 준비합니다."),
+    h("div", { class: "field" }, h("label", null, "만들 위치"), h("div", { class: "pathrow" }, parent,
+      h("button", { class: "btn", type: "button", onclick: () => pick(parent, "새 프로젝트를 만들 위치") }, "폴더 고르기"))),
+    h("div", { class: "field" }, h("label", null, "새 폴더 이름"), folder, h("span", { class: "hint" }, "이미지 주소에 들어가므로 영문으로 짓는 편이 좋습니다.")),
+    h("div", { class: "field" }, h("label", null, "캐릭터 이름"), charName),
+    h("div", { class: "row", style: "margin-top:10px" }, h("button", { class: "btn main", type: "button", onclick: create }, "만들기")),
+  );
+  if (home.project) page.querySelector(".head").append(h("button", { class: "btn", type: "button", onclick: () => go("home") }, "지금 프로젝트로 돌아가기"));
+};
+
+/* 홈 */
+RENDER.home = async (page) => {
+  const st = S.status || (S.status = await get("api/status"));
+  if (st.error) return renderError(page);
+  const c = st.counts, plan = st.plan;
+  const changes = plan.library_write + plan.hosting_write + plan.library_remove + plan.hosting_remove;
+  const steps = [
+    st.inbox.files > 0,
+    c.total > 0 && c.untagged === 0 && st.inbox.new === 0,
+    c.total > 0 && c.waiting === 0,
+    !!st.built && changes === 0 && !plan.errors.length,
+  ];
+  const next = steps.findIndex((done) => !done);     // 아직 안 끝난 첫 단계를 강조한다
+  const stationClass = (i) => "station" + (steps[i] ? " done" : "") + (i === next ? " next" : "");
+
+  // 1. 이미지 넣기
+  const inbox = await get("api/inbox");
+  const dirSel = h("select", { "aria-label": "넣을 폴더" });
+  const defaultDesc = "inbox 바로 아래" + (inbox.levels.length ? ` (${inbox.levels.map((l) => l === "캐릭터" ? inbox.default.character : inbox.default.set).join(" / ")})` : "");
+  dirSel.append(h("option", { value: "" }, defaultDesc));
+  for (const f of inbox.folders.slice(1)) dirSel.append(h("option", { value: f }, f));
+  if (inbox.levels.length) dirSel.append(h("option", { value: "__new" }, "새 폴더 (" + inbox.levels.join(" / ") + ")…"));
+  const newDir = h("input", { type: "text", placeholder: inbox.levels.join(" / ") + "  예: 하루/교복", hidden: true, "aria-label": "새 폴더 이름" });
+  dirSel.addEventListener("change", () => { newDir.hidden = dirSel.value !== "__new"; if (!newDir.hidden) newDir.focus(); });
+  const fileInput = h("input", { type: "file", multiple: true, accept: ".png,.jpg,.jpeg,.webp,.gif,.bmp", hidden: true });
+  const dropText = h("div", null, "이미지를 여기로 끌어 놓거나 ", h("button", { class: "link", type: "button", onclick: () => fileInput.click() }, "파일 고르기"));
+  dirSel.title = "넣을 폴더: 폴더 이름이 " + (inbox.levels.join(" / ") || "아무 뜻도 없음") + " 이 됩니다";
+  const drop = h("div", { class: "drop" }, dropText, dirSel, newDir, fileInput);
+  const upload = async (files) => {
+    files = [...files].filter((f) => /\.(png|jpe?g|webp|gif|bmp)$/i.test(f.name));
+    if (!files.length) return toast("이미지 파일(png, jpg, webp, gif, bmp)만 넣을 수 있습니다.", true);
+    const dir = dirSel.value === "__new" ? newDir.value.trim().replace(/\s*\/\s*/g, "/") : dirSel.value;
+    if (dirSel.value === "__new" && !dir) return toast("새 폴더 이름을 적어 주세요.", true);
+    let added = 0, same = 0, renamed = 0;
+    for (let i = 0; i < files.length; i++) {
+      dropText.textContent = `${i + 1} / ${files.length} 넣는 중…`;
+      try {
+        const res = await fetch("api/inbox/upload?name=" + encodeURIComponent(files[i].name) + "&dir=" + encodeURIComponent(dir),
+          { method: "POST", headers: { "X-Emokit-Token": TOKEN, "Content-Type": "application/octet-stream" }, body: files[i] });
+        const data = await res.json(); if (!res.ok) throw new Error(data.error);
+        if (data.status === "same") same++; else { added++; if (data.status === "renamed") renamed++; }
+      } catch (err) { fail(new Error(files[i].name + ": " + err.message)); }
+    }
+    toast(`${added}장을 넣었습니다.` + (same ? ` 이미 있는 같은 파일 ${same}장은 건너뛰었습니다.` : "") + (renamed ? ` 이름이 겹친 ${renamed}장은 뒤에 숫자를 붙였습니다.` : ""));
+    await loadHome(); show("home");
+  };
+  fileInput.addEventListener("change", () => upload(fileInput.files));
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); upload(e.dataTransfer.files); });
+
+  const afterPrepare = async (job) => {
+    const r = job.result || {};
+    if (!job.ok && !job.stopped) return show("home");
+    if (r.waiting) { toast(`판별을 마쳤습니다. 확정을 기다리는 이미지 ${r.waiting}장` + (r.review ? `, 그중 검수 필요 ${r.review}장` : "") + "을 검수 화면에서 확인하세요."); go("review"); }
+    else if (r.images) { toast("판별할 새 이미지가 없습니다. 정리 화면으로 넘어갑니다."); go("build"); }
+    else show("home");
+  };
+
+  const station = (i, title, facts, ...actions) => h("div", { class: stationClass(i) },
+    h("div", { class: "knob num" }, String(i + 1)), h("h3", null, title), h("div", { class: "facts" }, facts), ...actions);
+  const b = (x) => h("b", { class: "num" }, String(x));
+  add(page, 
+    h("div", { class: "head" },
+      h("div", { class: "grow" }, h("h1", null, st.project.name), h("p", { class: "num" }, st.project.root)),
+      h("button", { class: "btn", type: "button", onclick: () => post("api/open", { which: "root" }).catch(fail) }, "프로젝트 폴더 열기")),
+    h("div", { class: "rail4" },
+      station(0, "이미지 넣기",
+        [h("div", null, "inbox 에 ", b(st.inbox.files), "장"), st.inbox.new ? h("div", null, "그중 새로 들어온 이미지 ", b(st.inbox.new), "장") : null],
+        drop, h("div", { class: "row" }, h("button", { class: "btn small", type: "button", onclick: () => post("api/open", { which: "inbox" }).catch(fail) }, "inbox 폴더 열기"),
+          h("button", { class: "btn small", type: "button", onclick: () => go("peropix") }, "PeroPix 에서 가져오기"))),
+      station(1, "표정 판별",
+        [h("div", null, "등록된 이미지 ", b(c.total), "장"), c.untagged || st.inbox.new ? h("div", null, "판별할 이미지 ", b(c.untagged + st.inbox.new), "장") : h("div", null, "모두 판별했습니다")],
+        h("div", { class: "row" }, jobButton("새 이미지 판별하기", "prepare", {}, afterPrepare, primaryIf(next === 1))),
+        h("p", { class: "hint", style: "margin:8px 0 0" }, "처음에는 모델 파일(약 430MB)을 한 번 내려받습니다.")),
+      station(2, "검수",
+        [h("div", null, "확정 ", b(c.confirmed), "  검수 필요 ", b(c.review)), h("div", null, "추천 ", b(c.suggested), "  제외 ", b(c.excluded))],
+        h("div", { class: "row" }, h("button", { class: "btn " + primaryIf(next === 2), type: "button", onclick: () => go("review"), disabled: !c.total }, "검수 열기"))),
+      station(3, "정리",
+        [st.built ? h("div", null, "정리된 이미지 ", b(st.built.count), "장 (", fmtTime(st.built.time), ")") : h("div", null, "아직 정리하지 않았습니다"),
+         changes ? h("div", null, "바뀔 파일 ", b(changes), "개, 새 번호 ", b(plan.new_codes), "개") : st.built ? h("div", null, "정리한 뒤 바뀐 것이 없습니다") : null],
+        h("div", { class: "row" }, h("button", { class: "btn " + primaryIf(next === 3), type: "button", onclick: () => go("build") }, "정리 화면 열기"))),
+    ),
+  );
+
+  const notes = [...plan.errors.map((e) => ["bad", e]), ...st.warnings.map((w) => ["warn", "설정 경고: " + w]),
+    ...plan.warnings.map((w) => ["warn", w]), ...st.base_url.notes.map((n) => ["warn", n])];
+  if (notes.length) { add(page, h("h2", null, "확인할 점")); for (const [cls, text] of notes) add(page, h("div", { class: "note " + cls }, text)); }
+
+  add(page, h("h2", null, "표정 보유 현황"));
+  if (!st.coverage.rows.length) add(page, h("p", { class: "say" }, "확정한 이미지가 생기면 여기에 표정별 번호와 장수가 보입니다."));
+  else {
+    const t = h("table", null, h("thead", null, h("tr", null, h("th", null, "번호"), h("th", null, "표정"), st.coverage.heads.map((x) => h("th", { class: "r" }, x)))));
+    const body = h("tbody");
+    for (const [label, code, counts] of st.coverage.rows) body.append(h("tr", null, h("td", null, cap(code)), h("td", null, label), counts.map((n) => h("td", { class: "r num" }, n || "·"))));
+    t.append(body); add(page, h("div", { class: "tablewrap" }, t),
+      h("p", { class: "hint" }, "표정 번호는 정리할 때 정해지고 잠깁니다. 세트·캐릭터가 늘어도 이미 정한 번호는 바뀌지 않습니다."));
+  }
+};
+function primaryIf(isNext) { return isNext ? "main" : ""; }
+
+/* PeroPix 연결 */
+const PERO_MANY = 300;     // 새 그림이 이보다 많은 폴더는 슬롯을 하나씩 고르게 한다
+RENDER.peropix = async (page) => {
+  const data = await get("api/peropix" + (S.peroFolder ? "?folder=" + encodeURIComponent(S.peroFolder) : ""));
+  const path = h("input", { type: "text", value: data.path, placeholder: "예: D:\\PeroPix-App", "aria-label": "PeroPix 폴더 경로" });
+  const connect = async () => {
+    try { await post("api/peropix/open", { path: path.value }); S.peroFolder = null; await show("peropix"); toast("PeroPix 와 이었습니다."); }
+    catch (err) { fail(err); }
+  };
+  const choose = async () => {
+    try { const r = await post("api/pick_folder", { initial: path.value || null }); if (r.path) { path.value = r.path; await connect(); } }
+    catch (err) { fail(err); }
+  };
+  add(page,
+    h("div", { class: "head" }, h("div", { class: "grow" }, h("h1", null, "PeroPix 연결"),
+      h("p", null, "PeroPix 에서 만든 그림을 가져와 표정을 정하고, emokit 표정 이름이 붙은 슬롯을 PeroPix 에 만듭니다."))),
+    h("h2", null, "PeroPix 폴더"),
+    h("div", { class: "pathrow" }, path,
+      h("button", { class: "btn", type: "button", onclick: choose }, "폴더 고르기"),
+      h("button", { class: "btn" + (data.connected ? "" : " main"), type: "button", onclick: connect }, "잇기")));
+  if (!data.connected) return add(page, h("p", { class: "say", style: "margin-top:10px" },
+    data.path ? "이 위치에서 PeroPix 를 찾지 못했습니다. 폴더를 옮겼다면 다시 골라 주세요." : "PeroPix.exe 나 PeroPix.bat 이 들어 있는 폴더를 고르세요."));
+
+  add(page, h("h2", null, "그림 가져오기"));
+  if (!data.folders.length) add(page, h("p", { class: "say" }, "PeroPix 의 갤러리와 출력 폴더에 아직 그림이 없습니다."));
+  else {
+    const folder = h("select", { "aria-label": "가져올 폴더" },
+      data.folders.map((f) => h("option", { value: f.path, selected: f.path === data.folder }, `${f.title} (${f.images}장)`)));
+    folder.addEventListener("change", () => { S.peroFolder = folder.value; show("peropix"); });
+    const axes = { character: ["캐릭터", data.default.character], set: ["세트", data.default.set] };
+    const place = {};
+    const placeRow = h("div", { class: "row" });
+    for (const [key, [name, usual]] of Object.entries(axes)) if (data.levels.includes(name)) {
+      place[key] = h("input", { type: "text", placeholder: `${name}: ${usual}`, "aria-label": name });
+      placeRow.append(place[key]);
+    }
+    const many = data.slots.reduce((n, s) => n + s.new, 0) > PERO_MANY;
+    const rows = data.slots.map((s) => ({
+      s, use: h("input", { type: "checkbox", checked: s.new > 0 && !many, "aria-label": "이 슬롯 가져오기" }),
+      label: h("select", { "aria-label": "표정" }, h("option", { value: "" }, "추측에 맡기기"),
+        data.labels.map((l) => h("option", { value: l, selected: l === s.label }, l)),
+        s.name && !s.label ? h("option", { value: s.name }, `새 표정 '${s.name}' 만들기`) : null),
+    }));
+    const after = async (job) => {
+      const r = job.result || {};
+      if (!job.ok) return show("peropix");
+      toast(`새 그림 ${r.added}장을 가져왔습니다.` + (r.confirmed ? ` ${r.confirmed}장은 표정을 확정했습니다.` : "") + (r.waiting ? " 나머지는 검수 화면에서 정하세요." : ""));
+      go(r.waiting ? "review" : "build");
+    };
+    const take = jobButton("", "peropix", () => ({
+      folder: data.folder, character: place.character ? place.character.value : "", set: place.set ? place.set.value : "",
+      labels: Object.fromEntries(rows.filter((r) => r.label.value).map((r) => [r.s.key, r.label.value])),
+      skip: rows.filter((r) => !r.use.checked).map((r) => r.s.key),
+    }), after, "main");
+    const count = () => {
+      const used = rows.filter((r) => r.use.checked);
+      take.textContent = `새 그림 ${used.reduce((n, r) => n + r.s.new, 0)}장 가져오기`;
+      take.dataset.off = used.length ? "" : "1"; syncBusy();
+    };
+    const body = h("tbody", null, rows.map((r) => {
+      r.use.addEventListener("change", count);
+      return h("tr", null, h("td", null, r.use), h("td", null, cap(r.s.number)), h("td", null, r.s.name || h("span", { class: "hint" }, "이름 없음")),
+        h("td", { class: "r num" }, r.s.images), h("td", { class: "r num" }, r.s.new || "·"), h("td", null, r.label));
+    }));
+    add(page,
+      h("div", { class: "field" }, h("label", null, "가져올 폴더"), folder),
+      h("div", { class: "field" }, h("label", null, "넣을 곳"), placeRow, h("span", { class: "hint" }, "비워 두면 흐리게 적힌 기본값으로 들어갑니다.")),
+      many ? h("div", { class: "note warn" }, "그림이 많은 폴더입니다. 가져올 슬롯만 골라 주세요. 고른 그림만 담은 갤러리 폴더를 쓰면 더 빠릅니다.") : null,
+      h("div", { class: "tablewrap" }, h("table", null, h("thead", null, h("tr", null, ["", "슬롯", "슬롯 이름"].map((x) => h("th", null, x)),
+        ["그림", "새 그림"].map((x) => h("th", { class: "r" }, x)), h("th", null, "표정"))), body)),
+      h("p", { class: "hint", style: "margin:8px 0 12px" }, "표정을 고른 슬롯의 그림은 그 표정으로 확정합니다. '추측에 맡기기'는 지금처럼 판별한 뒤 검수 화면에서 정합니다. PeroPix 의 원본은 그대로 둡니다."),
+      h("div", { class: "row" }, take));
+    count();
+  }
+
+  const makeSet = async () => {
+    try {
+      const r = await post("api/peropix/slot_set");
+      toast((r.added ? `'${r.name}' 슬롯 세트에 표정 ${r.added}개를 넣었습니다.` : `'${r.name}' 슬롯 세트에 이미 모든 표정이 있습니다.`) + " PeroPix 의 Slot Set 목록에서 고르세요.");
+    } catch (err) { fail(err); }
+  };
+  add(page, h("h2", null, "표정 슬롯 만들기"),
+    h("p", { class: "say" }, `emokit 표정 ${data.labels.length}개의 이름이 붙은 슬롯 세트를 PeroPix 에 만듭니다. 이 슬롯으로 만든 그림은 파일 이름에 표정이 들어가서, 가져올 때 표정이 저절로 정해집니다.`),
+    h("p", { class: "say" }, "슬롯에 들어갈 태그는 PeroPix 에서 채워 주세요. 이미 만든 세트가 있으면 적어 둔 태그는 그대로 두고 빠진 표정만 더합니다."),
+    h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: makeSet }, "슬롯 세트 만들기")));
+};
+
+/* 정리하기 */
+RENDER.build = async (page) => {
+  const includeAuto = h("input", { type: "checkbox", checked: !!S.includeAuto });
+  const plan = await get("api/plan" + (S.includeAuto ? "?include_auto=1" : ""));
+  includeAuto.addEventListener("change", () => { S.includeAuto = includeAuto.checked; show("build"); });
+  const removes = plan.library_remove.length + plan.hosting_remove.length;
+  const newCount = plan.entries.filter((e) => e.new).length;
+  const blocked = plan.errors.length > 0 || !plan.entries.length;
+  const buildBtn = jobButton("정리하기", "build", () => ({ include_auto: !!S.includeAuto }), async (job) => {
+    if (job.ok) toast("정리를 마쳤습니다. 아래에서 프롬프트 문구를 복사하세요.");
+    await show("build"); const r = $("results"); if (r) r.scrollIntoView({ block: "start" });
+  }, "main");
+  if (blocked) buildBtn.dataset.off = "1";
+  add(page, 
+    h("div", { class: "head" }, h("div", { class: "grow" }, h("h1", null, "정리하기"),
+      h("p", null, "확정한 이미지를 표정 이름으로 정리하고, 번호 이름의 호스팅 사본과 번호 표, 프롬프트 문구를 만듭니다.")), buildBtn),
+    h("div", { class: "block" },
+      h("div", { class: "row", style: "gap:22px" },
+        h("span", null, "정리될 이미지 ", h("b", { class: "num" }, plan.entries.length), "장"),
+        h("span", null, "새 번호 ", h("b", { class: "num" }, newCount), "개"),
+        h("span", null, "새로 쓸 파일 ", h("b", { class: "num" }, plan.library_write + plan.hosting_write), "개"),
+        removes ? h("span", { class: "err" }, "지울 파일 ", h("b", { class: "num" }, removes), "개") : null,
+        plan.unconfirmed ? h("span", { class: "hint" }, `확정하지 않아 빠지는 이미지 ${plan.unconfirmed}장`) : null),
+      h("div", { class: "row", style: "margin-top:10px" }, h("label", { class: "check", title: "'검수 필요' 표시가 없는 추천은 확정하지 않아도 함께 정리합니다" }, includeAuto, "확신 높은 추천도 함께 정리"))),
+  );
+  for (const e of plan.errors) add(page, h("div", { class: "note bad" }, e));
+  for (const w of plan.warnings) add(page, h("div", { class: "note warn" }, w));
+  if (removes) add(page, h("div", { class: "note warn" }, "프로그램이 예전에 만든 파일 가운데 이번에 필요 없어진 것만 지웁니다: ",
+    [...plan.library_remove, ...plan.hosting_remove].slice(0, 12).join(", ") + (removes > 12 ? " …" : "")));
+  if (plan.entries.length) {
+    const t = h("table", null, h("thead", null, h("tr", null, ["번호", "표정", "캐릭터 / 세트", "정리본 파일", "호스팅 파일", ""].map((x) => h("th", null, x)))));
+    const body = h("tbody");
+    for (const e of plan.entries) body.append(h("tr", null,
+      h("td", null, cap(e.code, e.new ? "new" : "")), h("td", null, e.label, e.variant ? h("span", { class: "hint" }, ` (변형 ${e.variant + 1})`) : null, e.kind === "scene" ? h("span", { class: "tag" }, "장면") : null, e.auto ? h("span", { class: "tag" }, "추천") : null),
+      h("td", null, e.character + " / " + e.set), h("td", { class: "hint" }, e.library), h("td", { class: "num" }, e.hosting),
+      h("td", { class: "hint" }, e.new ? "새 번호" : e.write ? "다시 씀" : "그대로")));
+    t.append(body);
+    add(page, h("h2", null, "정리 계획"), h("div", { class: "tablewrap" }, t));
+  }
+  const out = await get("api/outputs");
+  const res = h("div", { id: "results" }); add(page, res);
+  if (!out.built) { add(res, h("h2", null, "결과"), h("p", { class: "say" }, "정리하기를 누르면 여기에 프롬프트 문구와 번호 표가 나옵니다.")); return; }
+  const ta = h("textarea", { class: "snippet", readOnly: true, rows: Math.min(22, out.snippet.split("\n").length + 1), "aria-label": "프롬프트에 붙일 문구" });
+  ta.value = out.snippet;
+  const copy = async () => { try { await navigator.clipboard.writeText(out.snippet); } catch (e) { ta.select(); document.execCommand("copy"); } toast("프롬프트 문구를 복사했습니다."); };
+  add(res, 
+    h("h2", null, "프롬프트에 붙일 문구 ", h("span", { class: "hint", style: "font-weight:400" }, "(" + fmtTime(out.time) + " 정리)")),
+    h("p", { class: "say" }, "문장은 쓰는 플랫폼과 캐릭터에 맞게 고쳐도 됩니다. 주소 틀과 번호 표만 그대로 두세요."),
+    ta, h("div", { class: "row", style: "margin-top:8px" }, h("button", { class: "btn main", type: "button", onclick: copy }, "문구 복사"),
+      h("button", { class: "btn", type: "button", onclick: () => post("api/open", { which: "mapping_csv" }).catch(fail) }, "번호 표를 엑셀로 열기"),
+      h("button", { class: "btn", type: "button", onclick: () => post("api/open", { which: "hosting" }).catch(fail) }, "호스팅 폴더 열기"),
+      h("button", { class: "btn", type: "button", onclick: () => post("api/open", { which: "library" }).catch(fail) }, "정리본 폴더 열기"),
+      h("button", { class: "btn", type: "button", onclick: () => post("api/open", { which: "out" }).catch(fail) }, "out 폴더 열기")),
+  );
+  for (const n of out.snippet_notes) if (n.startsWith("주의")) add(res, h("div", { class: "note warn" }, n));
+  if (out.report) add(res, h("h2", null, "보고서"), h("div", { class: "block" }, markdown(out.report.replace(/^# .*\n/, ""))));
+};
+
+/* 표정 */
+RENDER.labels = async (page) => {
+  const data = await get("api/labels");
+  const dl = $("vocab"); dl.replaceChildren(...data.vocab.map((t) => h("option", { value: t })));
+  const shown = data.labels.filter((l) => !l.hidden), hidden = data.labels.filter((l) => l.hidden);
+  const unused = shown.filter((l) => !l.confirmed && l.code == null);
+
+  // 바꾼 뒤 추천에 반영 (종류·숨김은 추천을 바꾸므로 자동으로 다시 계산)
+  const resuggest = () => { if (!busy()) startJob("relabel", {}, () => show("labels")); else show("labels"); };
+  const saveMeta = async (name, patch, after) => {
+    try {
+      const r = await post("api/labels/meta", { name, ...patch });
+      for (const n of r.notes || []) toast(n);
+      if (after) after(); else show("labels");
+    } catch (err) { fail(err); }
+  };
+  const saveOrder = async (names) => { try { await post("api/labels/order", { names }); show("labels"); } catch (err) { fail(err); } };
+  const move = (name, step) => {
+    const order = shown.map((l) => l.name);
+    const i = order.indexOf(name), j = i + step;
+    if (j < 0 || j >= order.length) return;
+    [order[i], order[j]] = [order[j], order[i]];
+    saveOrder([...order, ...hidden.map((l) => l.name)]);
+  };
+  const sortByCode = () => {
+    const numbered = shown.filter((l) => l.code != null).sort((a, b) => a.code - b.code);
+    const rest = shown.filter((l) => l.code == null);
+    saveOrder([...numbered, ...rest, ...hidden].map((l) => l.name));
+  };
+
+  add(page,
+    h("div", { class: "head" }, h("div", { class: "grow" }, h("h1", null, "표정 이름과 규칙"),
+      h("p", null, "이 프로젝트에서 쓰는 표정만 남기고, 표정마다 종류(감정 표정 / 장면 컷)와 쓰는 때를 적어 둡니다.")),
+      jobButton("추천 다시 계산", "relabel", {}, async () => { toast("확정하지 않은 이미지의 추천을 다시 계산했습니다."); show("labels"); })),
+    h("div", { class: "block" },
+      h("div", { class: "row" },
+        h("button", { class: "btn " + (unused.length ? "main" : ""), type: "button", "data-job": "labels", "data-off": unused.length ? "0" : "1",
+          title: "확정한 이미지도, 매긴 번호도 없는 표정을 숨깁니다",
+          onclick: async () => {
+            try { const r = await post("api/labels/hide_unused"); for (const n of r.notes || []) toast(n);
+              toast(`안 쓰는 표정 ${r.hidden_now.length}개를 숨겼습니다. 추천을 다시 계산합니다.`); resuggest(); } catch (err) { fail(err); }
+          } }, unused.length ? `안 쓰는 표정 ${unused.length}개 숨기기` : "숨길 안 쓰는 표정 없음"),
+        h("button", { class: "btn", type: "button", "data-job": "labels", onclick: sortByCode, title: "번호가 있는 표정을 번호 순서로 맨 앞에 둡니다" }, "번호 순서로 정렬")),
+      h("p", { class: "hint", style: "margin:10px 0 0" },
+        "숨긴 표정은 추천 후보와 검수 화면의 표정 자판에서 빠집니다. 이미 매긴 번호와 확정한 이미지는 그대로입니다. ",
+        "검수 화면의 숫자 키 1~0 은 아래 목록의 위에서부터 10개에 붙습니다.")),
+  );
+
+  const list = h("div", { class: "tablewrap", style: "margin-top:14px" });
+  const summary = (rule) => {
+    if (!rule) return "규칙 없음: 확정한 이미지와 비슷한 그림에만 추천됩니다";
+    const top = Object.entries(rule.any).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([t]) => t);
+    const words = Object.keys(rule.words || {});
+    return [top.length ? "특징: " + top.join(", ") : "", words.length ? "낱말: " + words.join(", ") : ""].filter(Boolean).join("  |  ");
+  };
+  if (shown.length) list.append(h("div", { class: "lab2 colhead" },
+    h("span", { title: "순서 바꾸기" }, "순서"), h("span", { title: "검수 화면에서 누르는 숫자 키" }, "키"),
+    h("span", { title: "프롬프트에 쓰는 번호 (한 번 매기면 바뀌지 않음)" }, "번호"), h("span", null, "표정, 종류, 쓰는 때"), h("span")));
+  shown.forEach((lab, idx) => {
+    const row = h("div", { class: "lab2" });
+    const kindBtn = (value, text) => h("button", { type: "button", class: "seg" + (lab.kind === value ? " on" : ""), "data-job": "labels",
+      "aria-pressed": lab.kind === value ? "true" : "false",
+      onclick: () => lab.kind === value ? null : saveMeta(lab.name, { kind: value }, () => { toast(`'${lab.name}' 을 ${text}(으)로 바꿨습니다. 추천을 다시 계산합니다.`); resuggest(); }) }, text);
+    const desc = h("input", { type: "text", value: lab.description, maxLength: 200, "data-job": "labels", class: "desc",
+      placeholder: lab.kind === "scene" ? "어떤 장면일 때 쓰는 컷인지 (예: 손이 닿거나 끌어안을 때)" : "언제 쓰는 표정인지 (예: 긴장이 풀렸을 때)",
+      "aria-label": lab.name + " 설명" });
+    const saveDesc = () => { if (desc.value.trim() !== lab.description) saveMeta(lab.name, { description: desc.value }, () => { lab.description = desc.value.trim(); toast(`'${lab.name}' 설명을 저장했습니다. 다음에 정리할 때 프롬프트 문구에 들어갑니다.`); }); };
+    desc.addEventListener("change", saveDesc);
+    desc.addEventListener("keydown", (e) => { if (e.key === "Enter") desc.blur(); });
+    const edit = h("button", { class: "btn small", type: "button" }, lab.rule ? "규칙 고치기" : "규칙 만들기");
+    const ren = h("button", { class: "btn small", type: "button", "data-job": "rename_label" }, "이름 바꾸기");
+    const hide = h("button", { class: "btn small", type: "button", "data-job": "labels",
+      title: lab.confirmed ? "확정한 이미지는 그대로 두고, 앞으로의 추천과 표정 자판에서만 뺍니다" : "추천과 표정 자판에서 뺍니다" }, "숨기기");
+    hide.addEventListener("click", () => saveMeta(lab.name, { hidden: true }, () => { toast(`'${lab.name}' 을 숨겼습니다. 추천을 다시 계산합니다.`); resuggest(); }));
+    row.append(
+      h("div", { class: "updown" },
+        h("button", { type: "button", class: "arrow", title: "위로", "aria-label": lab.name + " 위로", disabled: idx === 0, "data-job": "labels", onclick: () => move(lab.name, -1) }, "▲"),
+        h("button", { type: "button", class: "arrow", title: "아래로", "aria-label": lab.name + " 아래로", disabled: idx === shown.length - 1, "data-job": "labels", onclick: () => move(lab.name, 1) }, "▼")),
+      h("span", { class: "keyhint", title: lab.key ? "검수 화면에서 이 숫자 키로 붙입니다" : "숫자 키는 위의 10개에만 붙습니다" }, lab.key || ""),
+      cap(lab.code),
+      h("div", { class: "main" },
+        h("div", { class: "row", style: "gap:10px" }, h("span", { class: "name" }, lab.name),
+          h("span", { class: "segs", role: "group", "aria-label": lab.name + " 종류" }, kindBtn("emotion", "감정 표정"), kindBtn("scene", "장면 컷")),
+          h("span", { class: "counts num" }, `확정 ${lab.confirmed}  추천 ${lab.suggested}`, lab.fallback ? "  (뚜렷하지 않을 때 붙이는 표정)" : "")),
+        desc,
+        h("div", { class: "rulesum", title: summary(lab.rule) }, summary(lab.rule))),
+      h("div", { class: "acts" }, edit, ren, hide));
+    edit.addEventListener("click", () => toggleEditor(row, lab));
+    ren.addEventListener("click", async () => {
+      const input = h("input", { type: "text", value: lab.name, "aria-label": "새 이름", style: "width:100%" });
+      const ok = await dialog("'" + lab.name + "' 이름 바꾸기", [
+        h("p", { class: "say" }, "번호는 그대로 둡니다. 정리본 파일 이름과 번호 표는 다음에 정리할 때 바뀝니다."), input],
+        [["취소", false], ["이름 바꾸기", true, "main"]]);
+      if (ok) startJob("rename_label", { old: lab.name, new: input.value }, () => show("labels"));
+    });
+    list.append(row);
+  });
+  if (!shown.length) list.append(h("div", { class: "lab2" }, h("span", { class: "hint" }, "보이는 표정이 없습니다. 아래 '숨긴 표정'에서 다시 보이게 하거나 새 표정을 추가하세요.")));
+
+  const newName = h("input", { type: "text", placeholder: "새 표정 이름", "aria-label": "새 표정 이름" });
+  add(page, list,
+    h("div", { class: "row", style: "margin-top:12px" }, newName, h("button", { class: "btn", type: "button", "data-job": "labels", onclick: async () => {
+      const name = newName.value.trim(); if (!name) return toast("새 표정 이름을 적어 주세요.", true);
+      try { await post("api/labels/rule", { name, any: {}, not: {}, words: {} }); toast("'" + name + "' 표정을 추가했습니다. 종류와 설명을 적어 두세요."); show("labels"); } catch (err) { fail(err); }
+    } }, "표정 추가")));
+
+  if (hidden.length) {
+    const hlist = h("div", { class: "tablewrap" });
+    for (const lab of hidden) hlist.append(h("div", { class: "lab2 dim" },
+      h("span"), h("span"), cap(lab.code),
+      h("div", { class: "main" }, h("div", { class: "row", style: "gap:10px" }, h("span", { class: "name" }, lab.name),
+        h("span", { class: "counts num" }, `확정 ${lab.confirmed}`, lab.kind === "scene" ? "  장면 컷" : ""),
+        lab.confirmed ? h("span", { class: "hint" }, "숨겼지만 확정한 이미지가 있습니다 (정리에는 그대로 들어갑니다)") : null)),
+      h("div", { class: "acts" }, h("button", { class: "btn small", type: "button", "data-job": "labels",
+        onclick: () => saveMeta(lab.name, { hidden: false }, () => { toast(`'${lab.name}' 을 다시 보이게 했습니다. 추천을 다시 계산합니다.`); resuggest(); }) }, "다시 보이기"))));
+    add(page, h("details", { style: "margin-top:20px" }, h("summary", { style: "cursor:pointer;font-weight:600" }, `숨긴 표정 ${hidden.length}개`), hlist));
+  }
+
+  add(page,
+    h("h2", null, "이미 이름을 붙여 둔 파일"),
+    h("p", { class: "say" }, "파일 이름이 표정 이름인 이미지(웃음.png, 웃음2.png)를 그 표정으로 확정합니다. 이미 확정했거나 제외한 이미지는 건드리지 않습니다."),
+    (() => { const all = h("input", { type: "checkbox" });
+      return h("div", { class: "row" }, h("label", { class: "check" }, all, "목록에 없는 이름도 새 표정으로 받기 (예: 시선.png)"),
+        jobButton("파일 이름으로 확정", "adopt", () => ({ all: all.checked }), (job) => { toast(`${(job.result || {}).adopted || 0}장을 파일 이름대로 확정했습니다.`); show("labels"); })); })(),
+  );
+
+  function toggleEditor(row, lab) {
+    const open = row.querySelector(".editor"); if (open) { open.remove(); return; }
+    const rule = lab.rule || { any: {}, not: {}, words: {} };
+    const col = (title, hint, values, key) => {
+      const box = h("div", null, h("h3", null, title), h("p", { class: "hint", style: "margin:0 0 8px" }, hint));
+      const rows = h("div");
+      const addRow = (tag, w) => {
+        const r = h("div", { class: "wrow" },
+          h("input", { type: "text", value: tag || "", list: key === "words" ? null : "vocab", placeholder: key === "words" ? "낱말" : "태그", "aria-label": title + " 이름" }),
+          h("input", { type: "number", value: w == null ? 0.8 : w, min: 0, max: 1, step: 0.05, "aria-label": "가중치" }),
+          h("button", { class: "btn small", type: "button", title: "빼기", onclick: () => r.remove() }, "×"));
+        rows.append(r);
+      };
+      for (const [t, w] of Object.entries(values)) addRow(t, w);
+      box.append(rows, h("button", { class: "btn small", type: "button", onclick: () => addRow("", 0.8) }, "줄 추가"));
+      box.collect = () => { const o = {}; rows.querySelectorAll(".wrow").forEach((r) => { const [t, w] = r.querySelectorAll("input"); if (t.value.trim()) o[t.value.trim()] = parseFloat(w.value); }); return o; };
+      return box;
+    };
+    const scene = lab.kind === "scene";
+    const a = col("특징 (any)", scene ? "그림 전체에서 이 장면 태그(hug, kiss, holding_hands …)가 강할수록 점수가 오릅니다." : "그림에서 이 특징이 강할수록 점수가 오릅니다.", rule.any, "any");
+    const n = col("빼는 특징 (not)", "이 특징이 강할수록 점수가 깎입니다.", rule.not, "not");
+    const w = col("프롬프트 낱말 (words)", scene ? "장면 컷은 이 칸이 가장 잘 맞습니다. 이 장면을 그릴 때 프롬프트에 쓰는 말을 적으세요." : "생성 프롬프트에 이 낱말(비슷한 말 포함)이 있으면 점수가 오릅니다.", rule.words || {}, "words");
+    const save = async () => {
+      try { await post("api/labels/rule", { name: lab.name, any: a.collect(), not: n.collect(), words: w.collect() });
+        toast("'" + lab.name + "' 규칙을 저장했습니다. '추천 다시 계산'을 누르면 반영됩니다."); show("labels"); } catch (err) { fail(err); }
+    };
+    const remove = async () => {
+      if (!await confirmBox("'" + lab.name + "' 규칙 지우기", "이 표정의 특징·낱말 규칙만 지웁니다. 종류, 설명, 이미 확정한 이미지와 번호는 그대로입니다.", "규칙 지우기", true)) return;
+      try { await post("api/labels/remove_rule", { name: lab.name }); toast("규칙을 지웠습니다."); show("labels"); } catch (err) { fail(err); }
+    };
+    row.append(h("div", { class: "editor" }, h("div", { class: "wcols" }, a, n, w),
+      h("div", { class: "row", style: "margin-top:12px" }, h("button", { class: "btn main", type: "button", onclick: save }, "규칙 저장"),
+        lab.rule ? h("button", { class: "btn danger", type: "button", onclick: remove }, "규칙 지우기") : null,
+        h("span", { class: "hint" }, "가중치는 0 에서 1 사이입니다. 태그 이름은 검수 화면 오른쪽의 '모델이 본 특징'에서 볼 수 있습니다."))));
+  }
+};
+
+/* 번호 */
+RENDER.codes = async (page) => {
+  const data = await get("api/codes");
+  add(page, h("div", { class: "head" }, h("div", { class: "grow" }, h("h1", null, "번호"),
+    h("p", null, "한 번 매긴 번호는 잠겨서, 이미지를 추가하거나 교체해도 바뀌지 않습니다."))));
+  add(page, h("div", { class: "block" }, data.describe.map((l) => h("div", null, l))));
+  const axis = (title, rows) => rows.length ? h("div", null, h("h3", null, title), h("div", { class: "row" }, rows.map(([name, n]) => h("span", { class: "row", style: "gap:6px;margin-right:10px" }, cap(n), name)))) : null;
+  add(page, h("h2", null, "이름별 번호"), axis("표정", data.index.emotion || []), axis("세트", data.index.set || []), axis("캐릭터", data.index.character || []));
+  if (!data.scheme) add(page, h("p", { class: "say" }, "처음 정리할 때 번호가 정해집니다."));
+  if (data.entries.length) {
+    const t = h("table", null, h("thead", null, h("tr", null, ["번호", "캐릭터", "세트", "표정", "변형"].map((x) => h("th", null, x)))));
+    const body = h("tbody");
+    for (const e of data.entries) body.append(h("tr", null, h("td", null, cap(e.code)), h("td", null, e.character), h("td", null, e.set), h("td", null, e.label), h("td", { class: "num" }, e.variant ? e.variant + 1 : "")));
+    t.append(body); add(page, h("h2", null, "매긴 번호 전체"), h("div", { class: "tablewrap" }, t));
+  }
+  if (data.scheme && data.scheme.type === "positional") {
+    const e = h("input", { type: "number", min: 1, max: 4, placeholder: String(data.scheme.emotion_width), "aria-label": "표정 자리수" });
+    const s = h("input", { type: "number", min: 1, max: 4, placeholder: String(data.scheme.set_width), "aria-label": "세트 자리수" });
+    const c = h("input", { type: "number", min: 1, max: 4, placeholder: String(data.scheme.character_width), "aria-label": "캐릭터 자리수" });
+    const phrase = "번호를 바꿉니다";
+    const conf = h("input", { type: "text", placeholder: phrase, "aria-label": "확인 문구" });
+    const go2 = h("button", { class: "btn danger", type: "button", "data-job": "rewidth", "data-off": "1", onclick: () =>
+      startJob("rewidth", { emotion: e.value, set: s.value, character: c.value, confirm: conf.value }, (job) => { if (job.ok) toast("자리수를 바꿨습니다. 정리하기를 누르면 번호가 다시 매겨집니다."); show("codes"); }) }, "자리수 바꾸기");
+    conf.addEventListener("input", () => { go2.dataset.off = conf.value === phrase ? "0" : "1"; syncBusy(); });
+    add(page, h("h2", null, "자리수 바꾸기"),
+      h("div", { class: "note bad" }, "자리가 모자랄 때만 씁니다. 자리수를 바꾸면 기존 번호가 모두 바뀌어, 이미 프롬프트에 넣은 번호가 맞지 않게 됩니다."),
+      h("div", { class: "row" }, "표정", e, "세트", s, "캐릭터", c),
+      h("div", { class: "row" }, h("span", { class: "hint" }, `진행하려면 '${phrase}' 를 그대로 적으세요.`), conf, go2));
+  }
+};
+
+/* 확인 도구 */
+RENDER.tools = async (page) => {
+  add(page, h("div", { class: "head" }, h("div", { class: "grow" }, h("h1", null, "확인 도구"),
+    h("p", null, "정리본, 호스팅 폴더, 번호는 건드리지 않고 결과만 살펴봅니다."))));
+  // 모아 보기
+  const only = h("select", { "aria-label": "범위" }, h("option", { value: "all" }, "모든 이미지"), h("option", { value: "pending" }, "확정 안 한 것"), h("option", { value: "review" }, "검수 필요만"));
+  const refreshTag = h("input", { type: "checkbox" });
+  const previewOut = h("div");
+  add(page, h("h2", null, "모아 보기 그림"),
+    h("p", { class: "say" }, "표정별로 얼굴을 모은 그림과 번호 붙은 표를 만듭니다. 수위가 높다고 본 그림은 설정의 '모아 보기 그림에 보여 줄 수위'에 따라 가립니다."),
+    h("div", { class: "row" }, only, h("label", { class: "check" }, refreshTag, "새 이미지 판별도 함께"),
+      jobButton("모아 보기 만들기", "preview", () => ({ only: only.value, refresh: refreshTag.checked }), (job) => drawPreview(job.result)),
+      h("button", { class: "btn", type: "button", onclick: () => post("api/open", { which: "preview" }).catch(fail) }, "폴더 열기")),
+    previewOut);
+  function drawPreview(r) {
+    previewOut.replaceChildren();
+    if (!r || !r.rows) return;
+    const sheets = h("div", { class: "sheet", style: "margin-top:14px" }, r.sheets.map((n) => h("img", { src: "api/preview-image/" + n + "?t=" + encodeURIComponent(TOKEN) + "&v=" + Date.now(), alt: "모아 보기 " + n, loading: "lazy" })));
+    const t = h("table", null, h("thead", null, h("tr", null, ["#", "파일", "세트", "표정", "점수", "상태", "프롬프트에서 이 그림만의 말"].map((x) => h("th", null, x)))));
+    const names = { confirmed: "확정", auto: "추천", review: "검수 필요" };
+    const body = h("tbody"); for (const x of r.rows) body.append(h("tr", null, h("td", { class: "num" }, x.n), h("td", null, x.file), h("td", null, x.set_name), h("td", null, x.label),
+      h("td", { class: "num" }, x.state === "confirmed" ? "" : x.score.toFixed(2)), h("td", { class: x.state === "review" ? "err" : "" }, names[x.state]), h("td", { class: "hint" }, x.hidden ? "(가림)" : x.words)));
+    t.append(body);
+    add(previewOut, h("p", { class: "hint" }, `이미지 ${r.rows.length}장, 그림 ${r.sheets.length}장`), sheets, h("div", { class: "tablewrap" }, t));
+  }
+  // 정확도
+  const evalOut = h("div");
+  add(page, h("h2", null, "정확도 재기"),
+    h("p", { class: "say" }, "파일 이름이 표정 이름인 이미지(웃음.png)를 정답으로 삼아, 추천이 얼마나 맞는지 봅니다. 확정한 본보기는 쓰지 않습니다."),
+    h("div", { class: "row" }, jobButton("정확도 재기", "eval", {}, (job) => drawEval(job.result))), evalOut);
+  function drawEval(r) {
+    evalOut.replaceChildren(); if (!r || !r.rows) return;
+    if (!r.rows.length) return add(evalOut, h("div", { class: "note" }, "이름이 표정과 같은 이미지가 없어 재지 못했습니다."));
+    const n = r.rows.length;
+    add(evalOut, h("div", { class: "block", style: "margin-top:12px" }, h("div", { class: "row", style: "gap:26px" },
+      r.compare ? h("span", null, "그림만 보고 ", h("b", { class: "num" }, `${r.plain_top1}/${n}`)) : null,
+      h("span", null, (r.compare ? "프롬프트까지 쓰고 " : "추천 1순위가 정답 "), h("b", { class: "num" }, `${r.top1}/${n}`)),
+      h("span", null, "정답이 3순위 안 ", h("b", { class: "num" }, `${r.top3}/${n}`)),
+      r.skipped ? h("span", { class: "hint" }, `이름이 표정과 달라 빠진 이미지 ${r.skipped}장`) : null)));
+    const t = h("table", null, h("thead", null, h("tr", null, ["파일", "세트", "붙여 둔 이름", r.compare ? "그림만" : null, "추천", "점수", "정답 순위", "일치"].filter(Boolean).map((x) => h("th", null, x)))));
+    const body = h("tbody"); for (const x of r.rows) body.append(h("tr", null, h("td", null, x.file), h("td", null, x.set_name), h("td", null, x.truth),
+      r.compare ? h("td", { class: x.plain_ok ? "okc" : "hint" }, x.plain_predicted) : null, h("td", null, x.predicted), h("td", { class: "num" }, x.score.toFixed(2)),
+      h("td", { class: "num" }, x.rank == null ? "규칙 없음" : x.rank), h("td", { class: x.ok ? "okc" : "err" }, x.ok ? "맞음" : "틀림")));
+    t.append(body); add(evalOut, h("div", { class: "tablewrap", style: "margin-top:10px" }, t));
+  }
+  // 생성 정보
+  const metaOut = h("div");
+  add(page, h("h2", null, "생성 정보 (NovelAI 프롬프트)"),
+    h("p", { class: "say" }, "이미지 파일 안에 든 모델, 시드, 프롬프트를 읽습니다. 공개 저장소에 올릴 호스팅 사본에 프롬프트가 남아 있는지도 점검합니다."),
+    h("div", { class: "row" },
+      jobButton("생성 정보 요약", "meta", {}, (job) => { const r = job.result || {}; metaOut.replaceChildren(h("div", { class: "block", style: "margin-top:12px" },
+        h("div", null, `이미지 ${r.total || 0}장 중 생성 정보가 있는 것 ${r.with_meta || 0}장`), (r.models || []).map(([n, m, w]) => h("div", { class: "hint" }, `${n}장: ${m || "(모델 표시 없음)"} (${w === "text" ? "텍스트 칸" : "알파 채널"})`)),
+        r.csv ? h("div", { class: "row", style: "margin-top:8px" }, h("button", { class: "btn small", type: "button", onclick: () => post("api/open", { which: "metadata_csv" }).catch(fail) }, "metadata.csv 열기")) : null)); }),
+      jobButton("호스팅 사본 점검", "meta_hosting", {}, (job) => { const r = job.result || {}; metaOut.replaceChildren(r.left && r.left.length
+        ? h("div", { class: "note warn" }, `호스팅 사본 ${r.left.length}장에 생성 정보가 남아 있습니다: ${r.left.map((x) => x[0]).slice(0, 15).join(", ")}. 설정의 '생성 정보 지우기'를 켜고 다시 정리하세요.`)
+        : h("div", { class: "note good" }, "호스팅 사본에는 생성 정보가 남아 있지 않습니다.")); })),
+    metaOut);
+  // 점검
+  const strict = h("input", { type: "checkbox" });
+  const checkOut = h("div");
+  add(page, h("h2", null, "번호 표와 호스팅 폴더 점검"),
+    h("p", { class: "say" }, "번호 표에 있는 파일이 호스팅 폴더에 다 있는지, 표에 없는 이미지가 섞이지 않았는지, 깨진 파일이 없는지 봅니다."),
+    h("div", { class: "row" }, h("label", { class: "check" }, strict, "경고도 실패로 보기"),
+      jobButton("점검하기", "check", () => ({ strict: strict.checked }), (job) => { const r = job.result || {}; checkOut.replaceChildren();
+        add(checkOut, (r.errors || []).map((e) => h("div", { class: "note bad" }, e)), (r.warnings || []).map((w) => h("div", { class: "note warn" }, w)),
+          r.ok ? h("div", { class: "note good" }, "점검을 통과했습니다.") : null); })),
+    checkOut);
+};
+
+/* 라벨 표 */
+RENDER.csv = async (page) => {
+  const fileInput = h("input", { type: "file", accept: ".csv,text/csv", hidden: true });
+  fileInput.addEventListener("change", async () => {
+    const f = fileInput.files[0]; if (!f) return;
+    try { const data = await post("api/labels/import", f, true); adopt(data.job, (job) => { const r = job.result || {};
+      toast(`라벨을 넣었습니다: 확정 ${r.confirmed || 0}장, 제외 ${r.excluded || 0}장` + (r.unknown ? `, 모르는 id ${r.unknown}행` : "")); show("csv"); }); }
+    catch (err) { fail(err); }
+    fileInput.value = "";
+  });
+  add(page, 
+    h("div", { class: "head" }, h("div", { class: "grow" }, h("h1", null, "라벨 표 (CSV)"),
+      h("p", null, "이미지마다의 표정을 엑셀에서 한꺼번에 보고 고칠 때 씁니다."))),
+    h("h2", null, "내보내기"),
+    h("p", { class: "say" }, "out 폴더에 labels.csv 를 씁니다. label 열이 확정한 표정, auto_label 열이 추천입니다."),
+    h("div", { class: "row" }, jobButton("라벨 표 내보내기", "export_labels", {}, () => toast("out 폴더에 labels.csv 를 썼습니다.")),
+      h("button", { class: "btn", type: "button", onclick: () => post("api/open", { which: "labels_csv" }).catch(fail) }, "엑셀로 열기")),
+    h("h2", null, "가져오기"),
+    h("p", { class: "say" }, "label 열을 채우거나 고친 CSV 를 고르면, 그 표정으로 확정합니다. status 열을 excluded 로 적으면 제외합니다. 빈 칸인 줄은 건드리지 않습니다."),
+    h("div", { class: "row" }, h("button", { class: "btn", type: "button", "data-job": "import_labels", onclick: () => fileInput.click() }, "CSV 고르기"), fileInput),
+  );
+};
+
+/* GitHub */
+RENDER.github = async (page) => {
+  const st = S.status || await get("api/status");
+  const verifyOut = h("div");
+  add(page, 
+    h("div", { class: "head" }, h("div", { class: "grow" }, h("h1", null, "GitHub 올리기"),
+      h("p", null, "호스팅 폴더를 GitHub 저장소에 올리면, 아래 주소로 이미지가 열립니다."))),
+    h("div", { class: "block" }, h("div", { class: "hint" }, "이미지 주소의 앞부분"), h("div", { class: "num", style: "word-break:break-all;margin-top:4px" }, st.base_url.url + "/1.png …"),
+      st.base_url.notes.map((n) => h("div", { class: "note warn" }, n)),
+      h("div", { class: "row", style: "margin-top:10px" }, h("button", { class: "btn small", type: "button", onclick: () => { S.focusGroup = "이미지 주소 (GitHub)"; go("settings"); } }, "주소 설정 고치기"))),
+    h("h2", null, "올린 뒤 주소 확인"),
+    h("p", { class: "say" }, "번호 표의 모든 주소가 실제로 이미지로 열리는지 하나씩 확인합니다. 올린 직후에는 CDN 반영을 몇 분 기다려야 할 수 있습니다."),
+    h("div", { class: "row" }, jobButton("주소 열리는지 확인", "verify", {}, (job) => { const r = job.result || {};
+      verifyOut.replaceChildren(r.no_mapping ? h("div", { class: "note warn" }, "번호 표가 없습니다. 먼저 정리하기를 하세요.")
+        : r.ok ? h("div", { class: "note good" }, `주소 ${r.total}개가 모두 열립니다.`)
+        : h("div", { class: "note bad" }, `${(r.bad || []).length}개가 열리지 않습니다.`, h("ul", null, (r.bad || []).slice(0, 30).map(([u, m]) => h("li", null, `${m}: ${u}`))))); })),
+    verifyOut,
+    h("h2", null, "올릴 때마다 자동 점검"),
+    h("p", { class: "say" }, "저장소에 .github/workflows/emokit-check.yml 과 tools/emokit_check.py 를 만듭니다. 함께 올리면 호스팅 폴더나 번호 표가 바뀔 때마다 GitHub 이 표와 파일이 맞는지 점검합니다."),
+    h("div", { class: "row" }, jobButton("자동 점검 파일 만들기", "ci_init", {}, (job) => { if (job.ok) toast("자동 점검 파일을 만들었습니다. 저장소에 함께 올리세요."); })),
+    h("h2", null, "알아 둘 점"),
+    h("ul", { class: "say" },
+      h("li", null, "저장소가 공개면 inbox 와 정리본 폴더도 공개됩니다. 호스팅 폴더만 올리려면 나머지를 .gitignore 에 넣으세요."),
+      h("li", null, "AI 로 만든 PNG 에는 생성 프롬프트가 들어 있습니다. 공개하고 싶지 않으면 설정에서 '생성 정보 지우기'를 켜세요."),
+      h("li", null, "emokit.lock.json 은 번호를 잠가 두는 파일입니다. 지우지 말고 저장소에 함께 올리세요.")),
+  );
+};
+
+/* 설정 */
+RENDER.settings = async (page) => {
+  const data = await get("api/settings");
+  const changed = new Map();
+  const saveBtn = h("button", { class: "btn main", type: "button", disabled: true }, "바꾼 설정 저장");
+  const mark = () => { saveBtn.disabled = !changed.size; saveBtn.textContent = changed.size ? `바꾼 설정 ${changed.size}개 저장` : "바꾼 설정 저장"; };
+  add(page, h("div", { class: "head" }, h("div", { class: "grow" }, h("h1", null, "설정"), h("p", { class: "num" }, data.path)), saveBtn));
+  if (data.error) add(page, h("div", { class: "note bad" }, h("pre", { style: "white-space:pre-wrap;margin:0;font:inherit" }, data.error)),
+    h("p", { class: "say" }, "아래 '설정 파일 직접 고치기'에서 문제가 된 줄을 고친 뒤 저장하세요."));
+  for (const g of data.groups) {
+    const sec = h("section", { "data-group": g.title }, h("h2", null, g.title));
+    for (const f of g.fields) {
+      let ctl;
+      const set = (v) => { if (JSON.stringify(v) === JSON.stringify(f.value)) changed.delete(f.key); else changed.set(f.key, v); mark(); };
+      if (f.type === "bool") { ctl = h("input", { type: "checkbox", checked: !!f.value, "aria-label": f.label }); ctl.addEventListener("change", () => set(ctl.checked)); ctl = h("label", { class: "check" }, ctl, "켜기"); }
+      else if (f.type === "choice" || f.type === "levels") {
+        ctl = h("select", { "aria-label": f.label }, f.choices.map(([v, t]) => h("option", { value: v, selected: v === f.value }, t)));
+        ctl.addEventListener("change", () => set(ctl.value));
+        if (f.key === "codes.scheme" && data.codes_locked) { ctl.disabled = true; }
+      } else if (f.type === "int" || f.type === "float") {
+        ctl = h("input", { type: "number", value: f.value, min: f.min, max: f.max, step: f.step || "any", "aria-label": f.label });
+        ctl.addEventListener("input", () => { if (ctl.value !== "") set(f.type === "int" ? parseInt(ctl.value, 10) : parseFloat(ctl.value)); });
+      } else if (f.type === "list") {
+        ctl = h("input", { type: "text", value: (f.value || []).join(", "), "aria-label": f.label });
+        ctl.addEventListener("input", () => set(ctl.value.split(",").map((x) => x.trim()).filter(Boolean)));
+      } else {
+        ctl = h("input", { type: "text", value: f.value, "aria-label": f.label });
+        ctl.addEventListener("input", () => set(ctl.value.trim()));
+      }
+      const help = f.key === "codes.scheme" && data.codes_locked ? "번호가 이미 잠겨 있어 바꿀 수 없습니다. (번호 화면 참고)" : f.help;
+      sec.append(h("div", { class: "field" }, h("label", null, f.label), ctl, help ? h("span", { class: "hint" }, help) : null));
+    }
+    add(page, sec);
+  }
+  saveBtn.addEventListener("click", async () => {
+    try { await post("api/settings", { changes: Object.fromEntries(changed) }); toast("설정을 저장했습니다. 이전 설정은 .emokit/backup 에 남겨 두었습니다."); S.status = null; await loadHome(); show("settings"); }
+    catch (err) { fail(err); }
+  });
+  const raw = h("textarea", { rows: 24, spellcheck: false, "aria-label": "설정 파일 내용", style: "font:13px/1.5 Consolas, 'D2Coding', 'Malgun Gothic', monospace" });
+  raw.value = data.raw;
+  const details = h("details", { open: !!data.error }, h("summary", { style: "cursor:pointer;font-weight:600;margin:30px 0 10px" }, "설정 파일 직접 고치기 (표정 규칙 포함)"),
+    h("p", { class: "say" }, "저장하기 전에 문법과 값을 검사합니다. 잘못된 내용은 저장하지 않습니다."), raw,
+    h("div", { class: "row", style: "margin-top:8px" }, h("button", { class: "btn main", type: "button", onclick: async () => {
+      try { await post("api/settings/raw", { text: raw.value }); toast("설정 파일을 저장했습니다."); S.status = null; await loadHome(); show(S.home.project && !S.home.project.error ? "settings" : "settings"); }
+      catch (err) { fail(err); } } }, "검사하고 저장")));
+  add(page, details);
+  add(page, h("h2", null, "이 PC"), h("div", { class: "row" },
+    S.home.windows ? h("button", { class: "btn", type: "button", onclick: async () => {
+      try { const r = await post("api/shortcuts"); toast("바로가기를 만들었습니다: " + r.made.join(", ")); } catch (err) { fail(err); } } }, "바탕화면과 시작 메뉴에 바로가기 만들기") : null,
+    h("span", { class: "hint" }, "emokit " + S.home.version)));
+  if (S.focusGroup) { const sec = page.querySelector(`[data-group="${CSS.escape(S.focusGroup)}"]`); S.focusGroup = null; if (sec) setTimeout(() => sec.scrollIntoView({ block: "start" }), 30); }
+};
+
+/* ── 검수 화면과의 연락 ── */
+window.addEventListener("message", (e) => {
+  if (e.origin !== location.origin || !e.data) return;
+  if (e.data.type === "emokit:review-done") { loadHome().then(() => go("build")); }
+});
+
+/* ── 연결 유지와 끝내기 ── */
+let misses = 0;
+async function ping() {
+  try { const d = await get("api/ping?c=" + CLIENT); misses = 0;
+    if (d.job && d.job.running && (!J.view || J.view.id !== d.job.id || !J.view.running)) { J.id = null; adopt(d.job); }
+  } catch (err) { if (++misses >= 2) $("gone").classList.add("on"); }
+}
+setInterval(ping, 15000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) ping(); });
+window.addEventListener("pagehide", () => { try { navigator.sendBeacon("api/bye?t=" + encodeURIComponent(TOKEN) + "&c=" + CLIENT, ""); } catch (e) {} });
+$("quitBtn").addEventListener("click", async () => {
+  const running = busy();
+  if (!await confirmBox("emokit 끝내기", running ? "진행 중인 작업이 끝나면 꺼집니다. 그동안 창을 닫아도 작업은 계속됩니다." : "창을 닫고 emokit 을 끕니다.", "끝내기")) return;
+  try { await post("api/quit"); } catch (e) {}
+  if (!running) { $("gone").classList.add("on"); setTimeout(() => window.close(), 300); }
+});
+$("projBtn").addEventListener("click", () => go("projects"));
+
+/* 정해진 칸 밖에 파일을 떨어뜨리면 창이 그 파일을 열어 버리므로 막는다 */
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => e.preventDefault());
+
+/* ── 시작 ── */
+(async () => {
+  try { await loadHome(); } catch (err) { fail(err); }
+  await ping();
+  if (S.home && S.home.job) { J.id = null; adopt(S.home.job); J.next = 0; J.lines = []; schedulePoll(0); }
+  show(location.hash.slice(1) || (S.home && S.home.project ? "home" : "projects"));
+})();
+</script>
+</body>
+</html>

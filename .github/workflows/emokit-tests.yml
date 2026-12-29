@@ -1,0 +1,97 @@
+name: emokit tests
+
+# tools/emokit 이 바뀌는 PR 마다 돕니다.
+#   1) 단위 테스트: Windows 와 Linux, Python 3.10 과 3.13
+#   2) 실제 모델 구동: Windows 에서 모델을 내려받아 '선동가' 폴더를 판별하고,
+#      이미 붙어 있는 표정 이름과 비교한 결과를 PR 댓글로 남깁니다.
+# 저장소의 이미지는 읽기만 하고, 아무것도 고치지 않습니다.
+
+on:
+  pull_request:
+    paths:
+      - "tools/emokit/**"
+      - ".github/workflows/emokit-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: emokit-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: 단위 테스트 (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        python: ["3.10", "3.13"]
+    steps:
+      # 저장소에 이미지가 많아서, 필요한 폴더만 받습니다
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            tools/emokit
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: 설치
+        run: python -m pip install "./tools/emokit[dev]"
+      - name: 테스트
+        run: python -m pytest tools/emokit/tests -q
+
+  model:
+    name: 실제 모델 구동 (Windows)
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      pull-requests: write   # 결과를 PR 댓글로 남기기 위해
+    env:
+      EMOKIT_HOME: ${{ github.workspace }}/.emokit-home
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            tools/emokit
+            chatbot/franken/asset/장래분기/선동가
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      # 모델 파일(약 425MB)을 매번 받지 않도록 보관해 둡니다
+      - uses: actions/cache@v6
+        with:
+          path: .emokit-home
+          key: emokit-models-wd-vit-tagger-v3-face_detect_v1.4_s
+      - name: 설치
+        run: python -m pip install "./tools/emokit[tagger]"
+      - name: 판별과 평가
+        shell: bash
+        run: >
+          python tools/emokit/ci/run_preview.py
+          --source "chatbot/franken/asset/장래분기/선동가"
+          --config tools/emokit/ci/creature.toml
+          --out preview_out
+      - name: 결과를 실행 요약에 남기기
+        if: always()
+        shell: bash
+        run: |
+          if [ -f preview_out/comment.md ]; then cat preview_out/comment.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: emokit-preview
+          path: preview_out
+          if-no-files-found: ignore
+      - name: PR 에 결과 댓글 남기기
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh pr comment "$PR_NUMBER" --edit-last --body-file preview_out/comment.md \
+            || gh pr comment "$PR_NUMBER" --body-file preview_out/comment.md
